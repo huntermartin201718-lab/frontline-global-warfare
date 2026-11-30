@@ -292,7 +292,12 @@ export async function createGame({ canvas, audio, ui }) {
       if (viewmodel.userData.muzzle) viewmodel.userData.muzzle.getWorldPosition(from)
       else camera.getWorldPosition(from)
       const dir = lookVector(input.yaw, input.pitch)
-      const end = from.clone().add(new THREE.Vector3(dir.x, dir.y, dir.z).multiplyScalar(40))
+      const eye = eyeHeight(!!snap?.you?.crouch)
+      const end = new THREE.Vector3(
+        me.x + dir.x * 48,
+        me.y + eye + dir.y * 48,
+        me.z + dir.z * 48,
+      )
       fx.muzzle(from)
       fx.tracer(from, end, 0xffe2a8)
       audio.shot(weapon.id, 0)
@@ -382,7 +387,10 @@ export async function createGame({ canvas, audio, ui }) {
       } else if (keys.has('KeyV')) ui.onTalk?.(true)
       else ui.onTalk?.(false)
       aimYaw = yaw
-      aimPitch = pitch
+      // The camera applies rotation.x = -pitch, so positive pitch looks down.
+      // lookVector() treats positive pitch as up. Send the negated pitch so the
+      // authoritative ray and the tracer match the crosshair.
+      aimPitch = -pitch
       moveYaw = yaw
     }
     edges.fire = false
@@ -519,7 +527,7 @@ export async function createGame({ canvas, audio, ui }) {
         actor.legR.rotation.x = pose.crouch ? 1.15 : -swing
         actor.armL.rotation.x = pose.crouch ? 0.4 : -swing * 0.6
         actor.upper.position.y = pose.crouch ? -0.38 : 0
-        actor.upper.rotation.x = pose.crouch ? 0.35 : -pose.pitch * 0.45
+        actor.upper.rotation.x = pose.crouch ? 0.35 : pose.pitch * 0.45
       }
       actor.px = pose.x
       actor.pz = pose.z
