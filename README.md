@@ -8,19 +8,20 @@ This is a vertical slice, not the full live-service game. Team Deathmatch, Free-
 
 ```bash
 npm install
+npm run dev
+```
+
+Open [http://127.0.0.1:4319](http://127.0.0.1:4319). `npm run dev` serves the Vite client and the WebSocket match server on the same port.
+
+Production, after a build (this is what Render runs):
+
+```bash
+npm install
+npm run build
 npm start
 ```
 
-Open [http://127.0.0.1:4319](http://127.0.0.1:4319). `npm start` serves the Vite client and the WebSocket match server on the same port.
-
-Production, after a build:
-
-```bash
-npm run build
-npm run serve
-```
-
-`PORT` overrides 4319 for `npm run serve`.
+`npm start` runs `node server/standalone.js`, listens on `process.env.PORT` (4319 if unset), and serves the built client plus the WebSocket on `/ws`. The browser uses `wss://` when the page is `https://`, and `ws://` on localhost.
 
 ### Two players
 
@@ -95,7 +96,7 @@ npm test
 
 This environment had no Fly or Render credentials, so there is no public URL yet. Both hosts can run the container or the Node start command. Quest Browser will only enter VR on HTTPS (or `localhost`).
 
-**Render.** Connect the repo. `render.yaml` builds with `npm install && npm run build` and starts `node server/standalone.js`. Render sets `PORT`.
+**Render.** Connect the GitHub repo as a Node Web Service. `render.yaml` matches the free tier: build `npm install && npm run build`, start `npm start`, health check `/api/health`. Render sets `PORT`. The free instance disk is ephemeral, so `data/profiles.json` (XP and the leaderboard) resets on every redeploy and whenever the instance restarts.
 
 **Fly.io.**
 

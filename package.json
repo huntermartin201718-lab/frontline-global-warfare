@@ -8,11 +8,14 @@
     "test": "test"
   },
   "scripts": {
-    "start": "vite",
+    "start": "node server/standalone.js",
     "dev": "vite",
     "build": "vite build",
     "serve": "node server/standalone.js",
     "test": "node test/physics.test.js && node test/match.test.js && node test/net.test.js"
+  },
+  "engines": {
+    "node": ">=20"
   },
   "repository": {
     "type": "git",
@@ -28,10 +31,10 @@
     "@iwer/devui": "^2.8.0",
     "iwer": "^2.8.0",
     "three": "^0.184.0",
+    "vite": "^6.0.6",
     "ws": "^8.18.0"
   },
   "devDependencies": {
-    "puppeteer-core": "^24.2.0",
-    "vite": "^6.0.6"
+    "puppeteer-core": "^24.2.0"
   }
 }

@@ -1,9 +1,13 @@
+# Render Blueprint for a free-tier Node Web Service.
+# The free instance has an ephemeral disk: data/profiles.json is wiped on every redeploy and restart.
 services:
   - type: web
-    name: frontline
+    name: frontline-global-warfare
     runtime: node
+    plan: free
     buildCommand: npm install && npm run build
-    startCommand: node server/standalone.js
+    startCommand: npm start
+    healthCheckPath: /api/health
     envVars:
       - key: NODE_VERSION
         value: "22"
