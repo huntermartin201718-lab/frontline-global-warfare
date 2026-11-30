@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>FRONTLINE: GLOBAL WARFARE</title>
+    <link rel="icon" href="/favicon.svg" />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+    <div id="vignette"></div>
+    <div id="dir"><i></i><i></i><i></i><i></i></div>
+
+    <section id="menu">
+      <div class="brand-col">
+        <p class="eyebrow">Sector 04 · Live fire</p>
+        <h1>FRONTLINE<span>GLOBAL WARFARE</span></h1>
+        <p class="lede">A squad-sized war on an authoritative server. Mouse and keyboard here. Controllers when you step into the headset.</p>
+        <label class="callsign">Callsign
+          <input id="callsign" maxlength="14" autocomplete="off" spellcheck="false" placeholder="Your name" />
+        </label>
+        <div class="rank-row">
+          <strong id="rank">Recruit</strong>
+          <span id="level">LV 1</span>
+          <div class="xp"><b id="xp-fill"></b></div>
+        </div>
+        <div class="mode-grid">
+          <button type="button" data-mode="tdm"><b>Team Deathmatch</b><small>Two squads. First to 40.</small></button>
+          <button type="button" data-mode="ffa"><b>Free-for-All</b><small>Eight soldiers. First to 20.</small></button>
+          <button type="button" data-mode="dom"><b>Domination</b><small>Hold A, B, and C.</small></button>
+        </div>
+        <div class="private">
+          <button type="button" id="create">Create private lobby</button>
+          <div class="join">
+            <input id="code" maxlength="6" placeholder="CODE" autocomplete="off" />
+            <button type="button" id="join">Join</button>
+          </div>
+        </div>
+        <p id="invite" class="invite hidden"></p>
+      </div>
+      <div class="spacer"></div>
+      <aside class="loadout">
+        <h2>Loadout</h2>
+        <p class="label">Operator</p>
+        <div id="operators" class="swatches"></div>
+        <p class="label">Primary</p>
+        <div id="weapons" class="weapons"></div>
+        <div class="kit">
+          <div><span>Secondary</span><b>PK-45</b></div>
+          <div><span>Lethal</span><b>Frag ×2</b></div>
+        </div>
+        <div class="settings">
+          <div class="seg" id="quality">
+            <button type="button" data-q="low">Low</button>
+            <button type="button" data-q="medium">Med</button>
+            <button type="button" data-q="high">High</button>
+          </div>
+          <label>Look <input id="sens" type="range" min="40" max="180" value="100" /></label>
+          <label class="turn">VR turn
+            <select id="turn">
+              <option value="smooth">Smooth</option>
+              <option value="snap">Snap 30°</option>
+            </select>
+          </label>
+        </div>
+        <div class="menu-actions">
+          <button type="button" id="enter-vr">Enter VR</button>
+          <button type="button" id="open-board">Leaderboard</button>
+          <button type="button" id="open-manual">Manual</button>
+          <button type="button" id="mute">Sound on</button>
+        </div>
+      </aside>
+    </section>
+
+    <section id="lobby" class="hidden">
+      <div class="card">
+        <p class="eyebrow" id="lobby-kind">Public queue</p>
+        <h2 id="lobby-title">Harbor District</h2>
+        <p id="lobby-mode">Team Deathmatch</p>
+        <div id="lobby-code" class="code hidden"></div>
+        <div class="host-controls hidden" id="host-controls">
+          <label>Mode
+            <select id="host-mode">
+              <option value="tdm">Team Deathmatch</option>
+              <option value="ffa">Free-for-All</option>
+              <option value="dom">Domination</option>
+            </select>
+          </label>
+          <label>Map
+            <select id="host-map">
+              <option value="harbor">Harbor District</option>
+              <option value="depot">Sunken Depot</option>
+            </select>
+          </label>
+          <label class="check"><input id="host-bots" type="checkbox" checked /> Fill with bots</label>
+        </div>
+        <ol id="roster"></ol>
+        <p id="countdown" class="count">Deploying</p>
+        <div class="row">
+          <button type="button" id="start" class="hidden">Start match</button>
+          <button type="button" id="copy" class="hidden">Copy link</button>
+          <button type="button" id="leave">Leave</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="hud" class="hidden">
+      <div id="compass"><b id="compass-strip">N · NE · E · SE · S · SW · W · NW · N</b></div>
+      <div class="top-score">
+        <span id="score-a">0</span>
+        <div><strong id="timer">4:00</strong><small id="mode-name">TDM</small></div>
+        <span id="score-b">0</span>
+      </div>
+      <div id="feed"></div>
+      <canvas id="minimap" width="168" height="168"></canvas>
+      <div id="hp"><b id="hp-bar"></b><span id="hp-num">100</span></div>
+      <div id="ammo"><b id="mag">30</b><small id="reserve">90</small><em id="gun-name">MK4 Carbine</em><span id="nades">2</span></div>
+      <div id="crosshair"><i></i><i></i><i></i><i></i><b></b></div>
+      <div id="hitmarker"></div>
+      <div id="announce"></div>
+      <div id="respawn" class="hidden"><p id="killed-by"></p><strong id="respawn-count">3</strong></div>
+      <div id="fps">--</div>
+      <button type="button" id="hud-vr" class="vr-fab">Enter VR</button>
+    </section>
+
+    <section id="board-overlay" class="hidden">
+      <table>
+        <thead><tr><th></th><th>Operator</th><th>K</th><th>D</th><th>Obj</th><th>Score</th><th>Ping</th></tr></thead>
+        <tbody id="board-body"></tbody>
+      </table>
+    </section>
+
+    <section id="pause" class="hidden">
+      <div class="card">
+        <h2>Hold fire</h2>
+        <p>The server is still running the match.</p>
+        <button type="button" id="resume">Resume</button>
+        <button type="button" id="pause-vr">Enter VR</button>
+        <button type="button" id="pause-leave">Leave match</button>
+      </div>
+    </section>
+
+    <section id="results" class="hidden">
+      <div class="card wide">
+        <p class="eyebrow" id="result-reason">Cease fire</p>
+        <h2 id="result-title">Match complete</h2>
+        <p id="result-xp"></p>
+        <table>
+          <thead><tr><th>#</th><th>Operator</th><th>K</th><th>D</th><th>Obj</th><th>Score</th></tr></thead>
+          <tbody id="result-body"></tbody>
+        </table>
+        <div class="row">
+          <button type="button" id="again">Play again</button>
+          <button type="button" id="result-menu">Main menu</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="leaderboard" class="hidden">
+      <div class="card wide">
+        <p class="eyebrow">Global service record</p>
+        <h2>Leaderboard</h2>
+        <table>
+          <thead><tr><th>#</th><th>Callsign</th><th>Rank</th><th>XP</th><th>K</th><th>W</th></tr></thead>
+          <tbody id="lead-body"></tbody>
+        </table>
+        <button type="button" id="close-board">Back</button>
+      </div>
+    </section>
+
+    <section id="manual" class="hidden">
+      <div class="card wide manual">
+        <p class="eyebrow">Field manual</p>
+        <h2>How to fight</h2>
+        <div class="cols">
+          <div>
+            <h3>Desktop</h3>
+            <ul>
+              <li>WASD move, mouse look, click the view to capture the cursor</li>
+              <li>Left click fire, right click aim, R reload, G grenade</li>
+              <li>1 / 2 swap weapons, Shift sprint, Ctrl crouch, Space jump</li>
+              <li>Tab scoreboard, Esc pause, M mute</li>
+            </ul>
+          </div>
+          <div>
+            <h3>Quest controllers</h3>
+            <ul>
+              <li>Left stick move, right stick turn</li>
+              <li>Right trigger fires. Grip aims down sights</li>
+              <li>A reload, B swap, X jump, Y grenade</li>
+              <li>Left grip toggles crouch. Enter VR from the brass button</li>
+            </ul>
+          </div>
+        </div>
+        <p>Without a headset, Enter VR boots a Quest 3 emulator so you can still open an immersive session.</p>
+        <button type="button" id="close-manual">Close</button>
+      </div>
+    </section>
+
+    <div id="toast" class="hidden"></div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

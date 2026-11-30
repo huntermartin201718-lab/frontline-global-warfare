@@ -1,0 +1,9 @@
+services:
+  - type: web
+    name: frontline
+    runtime: node
+    buildCommand: npm install && npm run build
+    startCommand: node server/standalone.js
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
