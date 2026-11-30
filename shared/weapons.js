@@ -1,4 +1,4 @@
-export const PRIMARIES = ['mk4', 'viper', 'longshot', 'breacher']
+export const PRIMARIES = ['mk4', 'viper', 'longshot', 'breacher', 'saw', 'kestrel', 'pike']
 
 export const WEAPONS = {
   mk4: {
@@ -36,6 +36,34 @@ export const WEAPONS = {
     range: 22, falloff: 7, minDmg: 4,
     auto: false, pellets: 8, recoil: 0.028, adsFov: 63,
     desc: 'Eight pellets. Devastating under eight meters.',
+  },
+  saw: {
+    id: 'saw', name: 'Saw-60', cls: 'LMG', slot: 'primary',
+    dmg: 21, head: 1.35, rpm: 700, mag: 80, reserve: 160,
+    reload: 3.6, hip: 0.026, ads: 0.009, air: 0.04, move: 0.016,
+    bloom: 0.0048, bloomMax: 0.034, bloomDecay: 0.035,
+    range: 85, falloff: 32, minDmg: 14,
+    auto: true, pellets: 1, recoil: 0.013, adsFov: 60, weight: 0.78,
+    desc: 'Belt-fed. Slow to start, hard to leave a lane.',
+  },
+  kestrel: {
+    id: 'kestrel', name: 'Kestrel DMR', cls: 'Marksman', slot: 'primary',
+    dmg: 46, head: 1.75, rpm: 200, mag: 12, reserve: 36,
+    reload: 2.25, hip: 0.045, ads: 0.0011, air: 0.05, move: 0.02,
+    bloom: 0.002, bloomMax: 0.02, bloomDecay: 0.08,
+    range: 150, falloff: 70, minDmg: 34,
+    auto: false, pellets: 1, recoil: 0.02, adsFov: 42, weight: 0.92,
+    desc: 'Two taps to the chest. Heads end it.',
+  },
+  pike: {
+    id: 'pike', name: 'Pike-4', cls: 'Launcher', slot: 'primary',
+    dmg: 8, head: 1, rpm: 40, mag: 1, reserve: 3,
+    reload: 2.7, hip: 0.02, ads: 0.01, air: 0.03, move: 0.02,
+    bloom: 0, bloomMax: 0.01, bloomDecay: 0.2,
+    range: 80, falloff: 40, minDmg: 8,
+    auto: false, pellets: 1, recoil: 0.04, adsFov: 66, weight: 0.84,
+    projectile: true, speed: 26, splash: 100, splashRadius: 4.3,
+    desc: 'Direct rocket. Splash hurts clusters.',
   },
   sidearm: {
     id: 'sidearm', name: 'PK-45', cls: 'Pistol', slot: 'secondary',

@@ -38,6 +38,7 @@ function sanitizeInput(msg) {
     moveYaw: Number.isFinite(moveYaw) ? moveYaw : (Number.isFinite(yaw) ? yaw : 0),
     fire: bit(msg.fire), fireDown: bit(msg.fireDown),
     reload: bit(msg.reload), grenade: bit(msg.grenade),
+    use: bit(msg.use), slide: bit(msg.slide),
     slot: msg.slot === 1 || msg.slot === 2 ? msg.slot : 0,
     ox: Number(msg.ox) || 0,
     oy: Number(msg.oy),
@@ -52,7 +53,7 @@ export function attachGameServer(httpServer) {
   const conns = new Map()
   const matches = new Map()
   const codes = new Map()
-  const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 16384 })
+  const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 65536 })
   const onUpgrade = (req, socket, head) => {
     const pathname = (req.url || '/').split('?')[0]
     if (pathname !== '/ws') return
@@ -121,6 +122,25 @@ export function attachGameServer(httpServer) {
     match.hostId = conn.playerId
   }
 
+  function relayVoice(match, player, msg) {
+    const to = String(msg.to || '')
+    const target = match.players.find((p) => p.id === to && !p.bot)
+    if (!target) return
+    const dest = conns.get(target.connId)
+    if (!dest) return
+    const kind = msg.kind === 'answer' || msg.kind === 'ice' ? msg.kind : 'offer'
+    const packet = { type: 'voice-signal', from: player.id, kind }
+    if (typeof msg.sdp === 'string') packet.sdp = msg.sdp.slice(0, 20000)
+    if (msg.candidate && typeof msg.candidate === 'object') {
+      packet.candidate = {
+        candidate: String(msg.candidate.candidate || '').slice(0, 800),
+        sdpMid: msg.candidate.sdpMid == null ? null : String(msg.candidate.sdpMid).slice(0, 20),
+        sdpMLineIndex: Number(msg.candidate.sdpMLineIndex) || 0,
+      }
+    }
+    send(dest, packet)
+  }
+
   wss.on('connection', (ws) => {
     const conn = {
       id: `c${Math.random().toString(36).slice(2, 10)}`,
@@ -138,13 +158,16 @@ export function attachGameServer(httpServer) {
     conns.set(conn.id, conn)
 
     ws.on('message', (raw) => {
-      const now = Date.now()
-      if (now - conn.windowStart > 1000) { conn.windowStart = now; conn.msgCount = 0 }
-      conn.msgCount++
-      if (conn.msgCount > 90) return
       let msg
       try { msg = JSON.parse(raw.toString()) } catch { return }
       if (!msg || typeof msg !== 'object') return
+      const voice = msg.type === 'voice-signal' || msg.type === 'voice-state'
+      const now = Date.now()
+      if (now - conn.windowStart > 1000) { conn.windowStart = now; conn.msgCount = 0 }
+      if (!voice) {
+        conn.msgCount++
+        if (conn.msgCount > 90) return
+      }
 
       if (msg.type === 'hello') {
         if (conn.matchId) return
@@ -198,6 +221,14 @@ export function attachGameServer(httpServer) {
         if (PRIMARIES.includes(msg.primary)) player.primary = msg.primary
         const op = OPERATORS.find((o) => o.id === msg.operator)
         if (op) { player.operator = op.id; player.color = op.color }
+        return
+      }
+      if (msg.type === 'voice-state') {
+        player.talking = !!msg.talking
+        return
+      }
+      if (msg.type === 'voice-signal') {
+        relayVoice(match, player, msg)
         return
       }
       if (msg.type === 'input') {

@@ -1,4 +1,4 @@
-import { BOT_NAMES, MODES, OPERATORS } from '../shared/constants.js'
+import { BOT_NAMES, MODES, OPERATORS, TEAMS } from '../shared/constants.js'
 import { cloneMap } from '../shared/maps.js'
 import {
   HEIGHT, CROUCH_H, RADIUS, aimAt, applySpread, bodyHeight, eyeHeight,
@@ -41,6 +41,20 @@ export function createMatch({ mode, mapId, code, hostId, fillBots }) {
     sentEnd: false,
     objectives: map.objectives.map((o) => ({ ...o, progress: 0, owner: null })),
     limit: cfg.limit,
+    attackers: 0,
+    roundNumber: 0,
+    roundPhase: 'live',
+    roundLeft: 0,
+    halftimeDone: false,
+    bomb: null,
+    hpIndex: 0,
+    hpLeft: 30,
+    hpOwner: null,
+    uavLeft: [0, 0],
+    strikes: [],
+    projectiles: [],
+    moments: [],
+    firstBlood: false,
   }
   match.hostile = (a, b) => {
     if (!a || !b || a.id === b.id) return false
@@ -61,7 +75,7 @@ export function humans(match) {
 function emptyInput() {
   return {
     f: 0, b: 0, l: 0, r: 0, jump: 0, sprint: 0, crouch: 0, ads: 0,
-    yaw: 0, pitch: 0, moveYaw: 0, fire: 0, fireDown: 0, reload: 0, grenade: 0, slot: 0,
+    yaw: 0, pitch: 0, moveYaw: 0, fire: 0, fireDown: 0, reload: 0, grenade: 0, slot: 0, use: 0, slide: 0,
     ox: 0, oy: 1.6, oz: 0,
   }
 }
@@ -95,6 +109,13 @@ export function makeFighter(opts) {
     ack: 0,
     respawnLeft: 0,
     ping: opts.bot ? 0 : 40,
+    lifeKills: 0,
+    talking: false,
+    uavLeft: 0,
+    slide: 0,
+    slideX: 0,
+    slideZ: 1,
+    speedMul: 1,
     profileKey: opts.profileKey || null,
     salt: Math.floor(Math.random() * 1e9),
     mem: opts.bot ? createBotMemory(Math.floor(Math.random() * 1000)) : null,
@@ -208,6 +229,8 @@ export function spawn(match, p) {
   p.alive = true
   p.spawnLock = spawnLockTime()
   p.grounded = true
+  p.lifeKills = 0
+  p.slide = 0
   refill(p)
   if (p.mem) p.mem.aimYaw = s.yaw
   match.events.push({ type: 'respawn', id: p.id })
@@ -235,8 +258,24 @@ export function beginMatch(match) {
     }
   }
   match.phase = 'live'
-  for (const p of match.players) spawn(match, p)
-  match.events.push({ type: 'announce', text: 'ENGAGE' })
+  match.uavLeft = [0, 0]
+  match.moments = []
+  match.firstBlood = false
+  match.strikes = []
+  match.projectiles = []
+  match.hpIndex = 0
+  match.hpLeft = 30
+  match.hpOwner = null
+  if (match.mode === 'snd') {
+    match.attackers = 0
+    match.roundNumber = 0
+    match.halftimeDone = false
+    match.roundPhase = 'live'
+    startRound(match)
+  } else {
+    for (const p of match.players) spawn(match, p)
+    match.events.push({ type: 'announce', text: 'ENGAGE' })
+  }
 }
 
 export function applySettings(match, { mode, mapId, fillBots }) {
@@ -277,7 +316,10 @@ function kill(match, victim, attacker, weapon, hs) {
   victim.alive = false
   victim.hp = 0
   victim.deaths++
-  victim.respawnLeft = 3.4
+  victim.lifeKills = 0
+  victim.slide = 0
+  const roundHold = match.mode === 'snd' && match.roundPhase === 'live'
+  victim.respawnLeft = roundHold ? 99 : 3.4
   victim.crouch = false
   const suicide = !attacker || attacker.id === victim.id
   if (!suicide) {
@@ -287,11 +329,31 @@ function kill(match, victim, attacker, weapon, hs) {
     if (match.tick - attacker.lastKillTick < 30 * 4) attacker.streak++
     else attacker.streak = 1
     attacker.lastKillTick = match.tick
+    attacker.lifeKills = (attacker.lifeKills || 0) + 1
     if (match.mode === 'tdm') match.scores[attacker.team]++
     if (attacker.streak >= 2) {
       const labels = { 2: 'DOUBLE KILL', 3: 'TRIPLE KILL', 4: 'FRENZY' }
-      match.events.push({ type: 'streak', id: attacker.id, name: attacker.name, n: attacker.streak, text: labels[Math.min(4, attacker.streak)] })
+      const text = labels[Math.min(4, attacker.streak)]
+      match.events.push({ type: 'streak', id: attacker.id, name: attacker.name, n: attacker.streak, text })
+      pushMoment(match, attacker, text, attacker.streak + 1, weapon)
     }
+    if (!match.firstBlood) {
+      match.firstBlood = true
+      match.events.push({ type: 'medal', id: attacker.id, text: 'FIRST BLOOD' })
+      pushMoment(match, attacker, 'First Blood', 3, weapon)
+    } else if (hs) {
+      match.events.push({ type: 'medal', id: attacker.id, text: 'HEADSHOT' })
+      pushMoment(match, attacker, 'Headshot', 2, weapon)
+    } else {
+      pushMoment(match, attacker, 'Elimination', 1, weapon)
+    }
+    const calls = { 4: 'FEEDING FRENZY', 6: 'UNSTOPPABLE', 8: 'NUCLEAR' }
+    if (calls[attacker.lifeKills]) {
+      match.events.push({ type: 'medal', id: attacker.id, text: calls[attacker.lifeKills] })
+      pushMoment(match, attacker, calls[attacker.lifeKills], attacker.lifeKills, weapon)
+    }
+    if (attacker.lifeKills === 3) grantUav(match, attacker)
+    if (attacker.lifeKills === 5 || attacker.lifeKills === 7) callMortar(match, attacker)
     if (match.mode === 'ffa' && attacker.kills >= match.limit) match.finishReason = 'score'
     if (match.mode === 'tdm' && match.scores[attacker.team] >= match.limit) match.finishReason = 'score'
   }
@@ -436,7 +498,8 @@ function tryFire(match, p, input) {
   p.fireCd = 60 / w.rpm
   p.mag[key] -= 1
   p.bloom = addBloom(p.bloom, w)
-  shoot(match, p, input)
+  if (w.projectile) launch(match, p, input, w)
+  else shoot(match, p, input)
 }
 
 function throwGrenade(match, p, input) {
@@ -518,7 +581,7 @@ function stepDomination(match, dt) {
     for (const p of match.players) {
       if (!p.alive) continue
       if (Math.hypot(p.x - obj.x, p.z - obj.z) > 4.2) continue
-      if (p.y > 3) continue
+      if (Math.abs(p.y - (obj.y || 0)) > 2.5) continue
       if (p.team === 0) c0++
       else c1++
     }
@@ -550,7 +613,7 @@ function takeInput(p, match, dt) {
   if (p.queue.length > 18) p.queue.splice(0, p.queue.length - 2)
   const input = p.queue.shift()
   if (!input) {
-    const hold = { ...p.lastInput, jump: 0, fireDown: 0, reload: 0, grenade: 0, slot: 0 }
+    const hold = { ...p.lastInput, jump: 0, fireDown: 0, reload: 0, grenade: 0, slot: 0, slide: 0 }
     return hold
   }
   p.lastInput = input
@@ -561,12 +624,18 @@ function takeInput(p, match, dt) {
 export function updateMatch(match, dt) {
   match.tick++
   if (match.phase === 'ended') return
+  if (match.phase === 'live' && match.mode === 'snd' && match.roundPhase === 'gap') {
+    match.roundLeft -= dt
+    if (match.roundLeft <= 0) startRound(match)
+    return
+  }
 
   for (const p of match.players) {
     const input = takeInput(p, match, dt)
     if (!p.alive) {
       p.respawnLeft -= dt
-      if (p.respawnLeft <= 0 && match.phase === 'live') spawn(match, p)
+      const hold = match.mode === 'snd' && match.roundPhase === 'live'
+      if (!hold && p.respawnLeft <= 0 && match.phase === 'live') spawn(match, p)
       continue
     }
     if (p.spawnLock > 0) p.spawnLock -= dt
@@ -584,6 +653,8 @@ export function updateMatch(match, dt) {
       }
     }
     if (input.reload) startReload(p)
+    p.using = !!input.use
+    p.speedMul = currentWeapon(p).weight || 1
     if (p.reloading) {
       p.reloadLeft -= dt
       if (p.reloadLeft <= 0) {
@@ -607,10 +678,348 @@ export function updateMatch(match, dt) {
     if (match.waitLeft <= 0 && humans(match).length > 0) beginMatch(match)
   } else if (match.phase === 'live') {
     stepDomination(match, dt)
-    match.timeLeft -= dt
-    if (match.timeLeft <= 0) match.finishReason = match.finishReason || 'time'
-    if (match.finishReason) finish(match, match.finishReason)
+    stepHardpoint(match, dt)
+    stepSearch(match, dt)
+    stepStrikes(match, dt)
+    stepProjectiles(match, dt)
+    decayUav(match, dt)
+    if (match.mode === 'snd') {
+      if (match.roundPhase === 'live' && match.bomb?.state !== 'planted') match.timeLeft -= dt
+    } else {
+      match.timeLeft -= dt
+      if (match.timeLeft <= 0) match.finishReason = match.finishReason || 'time'
+    }
+    if (match.finishReason && match.phase === 'live') finish(match, match.finishReason)
   }
+}
+
+function sndClock() {
+  if (process.env.FRONTLINE_TEST === '1') return { plant: 0.34, defuse: 0.34, fuse: 1.1, round: 12, gap: 0.3 }
+  return { plant: 3.15, defuse: 5, fuse: 35, round: 80, gap: 5 }
+}
+
+function pushMoment(match, p, text, value, weapon) {
+  match.moments.push({
+    tick: match.tick,
+    id: p?.id || null,
+    name: p?.name || '',
+    text,
+    value,
+    weapon: weapon || '',
+  })
+  if (match.moments.length > 24) {
+    match.moments.sort((a, b) => b.value - a.value)
+    match.moments.length = 12
+  }
+}
+
+function grantUav(match, attacker) {
+  if (match.mode === 'ffa') attacker.uavLeft = 12
+  else match.uavLeft[attacker.team] = 12
+  match.events.push({ type: 'medal', id: attacker.id, text: 'UAV ONLINE' })
+  pushMoment(match, attacker, 'UAV online', 4, 'uav')
+}
+
+function callMortar(match, attacker) {
+  const dir = lookVector(attacker.yaw, 0)
+  for (let i = 0; i < 3; i++) {
+    match.strikes.push({
+      ownerId: attacker.id,
+      x: attacker.x + dir.x * (7 + i * 5.5),
+      z: attacker.z + dir.z * (7 + i * 5.5),
+      delay: 0.65 + i * 0.28,
+    })
+  }
+  match.events.push({ type: 'announce', text: 'MORTAR INBOUND' })
+  pushMoment(match, attacker, 'Mortar strike', 5, 'mortar')
+}
+
+function decayUav(match, dt) {
+  match.uavLeft[0] = Math.max(0, match.uavLeft[0] - dt)
+  match.uavLeft[1] = Math.max(0, match.uavLeft[1] - dt)
+  for (const p of match.players) p.uavLeft = Math.max(0, (p.uavLeft || 0) - dt)
+}
+
+function stepStrikes(match, dt) {
+  for (let i = match.strikes.length - 1; i >= 0; i--) {
+    const s = match.strikes[i]
+    s.delay -= dt
+    if (s.delay > 0) continue
+    match.strikes.splice(i, 1)
+    const owner = match.players.find((p) => p.id === s.ownerId) || null
+    explode(match, s.x, 0.4, s.z, owner, 85, 4.6)
+  }
+}
+
+function launch(match, p, input, w) {
+  const dir = lookVector(p.yaw, p.pitch)
+  const ox = p.x + clamp(input.ox || 0, -1.25, 1.25)
+  const oy = p.y + clamp(Number.isFinite(input.oy) ? input.oy : eyeHeight(p.crouch), 0.45, 2.15)
+  const oz = p.z + clamp(input.oz || 0, -1.25, 1.25)
+  const speed = w.speed || 26
+  match.projectiles.push({
+    id: nid('r'),
+    ownerId: p.id,
+    x: ox + dir.x * 1.2,
+    y: oy + dir.y * 1.2,
+    z: oz + dir.z * 1.2,
+    vx: dir.x * speed,
+    vy: dir.y * speed,
+    vz: dir.z * speed,
+    fuse: 2.5,
+    dmg: w.splash || 90,
+    radius: w.splashRadius || 4,
+  })
+  match.events.push({
+    type: 'shot', id: p.id, weapon: w.id,
+    x: ox, y: oy, z: oz,
+    tx: ox + dir.x * 14, ty: oy + dir.y * 14, tz: oz + dir.z * 14,
+  })
+}
+
+function stepProjectiles(match, dt) {
+  const solids = match.map.solids
+  for (let i = match.projectiles.length - 1; i >= 0; i--) {
+    const r = match.projectiles[i]
+    r.fuse -= dt
+    r.vy -= 4 * dt
+    const ox = r.x
+    const oy = r.y
+    const oz = r.z
+    r.x += r.vx * dt
+    r.y += r.vy * dt
+    r.z += r.vz * dt
+    const dx = r.x - ox
+    const dy = r.y - oy
+    const dz = r.z - oz
+    const dist = Math.hypot(dx, dy, dz) || 0.001
+    const world = raycastWorld(ox, oy, oz, dx / dist, dy / dist, dz / dist, dist, solids)
+    let hit = world
+    const owner = match.players.find((p) => p.id === r.ownerId) || null
+    for (const other of match.players) {
+      if (!other.alive || other.id === r.ownerId || other.spawnLock > 0) continue
+      if (owner && !match.hostile(owner, other)) continue
+      const t = rayCapsule(ox, oy, oz, dx / dist, dy / dist, dz / dist, other.x, other.y, other.z, bodyHeight(other.crouch), RADIUS)
+      if (t === null || t > dist) continue
+      if (!hit || t < hit.t) hit = { t, x: ox + (dx / dist) * t, y: oy + (dy / dist) * t, z: oz + (dz / dist) * t }
+    }
+    if (hit || r.y < 0.15 || r.fuse <= 0) {
+      const x = hit ? hit.x : r.x
+      const y = hit ? hit.y : Math.max(0.2, r.y)
+      const z = hit ? hit.z : r.z
+      match.projectiles.splice(i, 1)
+      explode(match, x, y, z, owner, r.dmg, r.radius)
+    }
+  }
+}
+
+function zonesOf(match) {
+  return match.map.hardpoints?.length ? match.map.hardpoints : match.objectives
+}
+
+function stepHardpoint(match, dt) {
+  if (match.mode !== 'hp' || match.phase !== 'live') return
+  const zones = zonesOf(match)
+  if (!zones.length) return
+  match.hpLeft -= dt
+  if (match.hpLeft <= 0) {
+    match.hpIndex = (match.hpIndex + 1) % zones.length
+    match.hpLeft = 30
+    const z = zones[match.hpIndex]
+    match.events.push({ type: 'announce', text: `HARDPOINT ${z.id}` })
+  }
+  const z = zones[match.hpIndex % zones.length]
+  let c0 = 0
+  let c1 = 0
+  const radius = z.r || 5
+  for (const p of match.players) {
+    if (!p.alive) continue
+    if (Math.hypot(p.x - z.x, p.z - z.z) > radius) continue
+    if (Math.abs(p.y - (z.y || 0)) > 2.5) continue
+    if (p.team === 0) c0++
+    else c1++
+  }
+  let owner = null
+  if (c0 > 0 && c1 === 0) owner = 0
+  else if (c1 > 0 && c0 === 0) owner = 1
+  const changed = owner !== match.hpOwner && owner !== null
+  match.hpOwner = owner
+  if (owner !== null) {
+    match.scores[owner] += dt * 2
+    for (const p of match.players) {
+      if (!p.alive || p.team !== owner) continue
+      if (Math.hypot(p.x - z.x, p.z - z.z) > radius) continue
+      p.obj += dt
+      p.score += dt * 8
+    }
+    if (changed) match.events.push({ type: 'captured', id: z.id, team: owner })
+  }
+  if (match.scores[0] >= match.limit || match.scores[1] >= match.limit) match.finishReason = 'score'
+}
+
+function sitesOf(match) {
+  return match.map.sites?.length ? match.map.sites : match.objectives.slice(0, 2)
+}
+
+function siteNear(match, p, radiusScale = 1) {
+  let best = null
+  let bestD = 1e9
+  for (const s of sitesOf(match)) {
+    const d = Math.hypot(p.x - s.x, p.z - s.z)
+    const r = (s.r || 3.4) * radiusScale
+    if (d > r) continue
+    if (Math.abs(p.y - (s.y || 0)) > 2.4) continue
+    if (d < bestD) { best = s; bestD = d }
+  }
+  return best
+}
+
+function restoreProps(match) {
+  for (const s of match.map.solids) {
+    if (!s.destructible) continue
+    s.alive = true
+    s.hp = s.kind === 'barrel' ? 28 : 48
+    s._exploded = false
+  }
+}
+
+function startRound(match) {
+  const clock = sndClock()
+  match.roundNumber += 1
+  match.roundPhase = 'live'
+  match.timeLeft = clock.round
+  match.grenades = []
+  match.projectiles = []
+  match.strikes = []
+  restoreProps(match)
+  for (const p of match.players) {
+    p.respawnLeft = 0
+    spawn(match, p)
+  }
+  const carriers = match.players.filter((p) => p.alive && p.team === match.attackers)
+  const carrier = carriers.length ? carriers[(match.roundNumber - 1) % carriers.length] : null
+  const site = sitesOf(match)[0]
+  match.bomb = {
+    state: carrier ? 'carried' : 'dropped',
+    carrier: carrier ? carrier.id : null,
+    x: carrier ? carrier.x : site?.x || 0,
+    y: carrier ? carrier.y : 0.3,
+    z: carrier ? carrier.z : site?.z || 0,
+    site: null,
+    plant: 0,
+    defuse: 0,
+    fuse: clock.fuse,
+  }
+  const name = TEAMS[match.attackers]?.name || 'ATTACK'
+  match.events.push({ type: 'announce', text: `${name} ATTACKS` })
+}
+
+function endRound(match, team, reason) {
+  if (match.roundPhase !== 'live' || match.phase !== 'live') return
+  match.scores[team] = (match.scores[team] || 0) + 1
+  const clock = sndClock()
+  const why = {
+    defuse: 'BOMB DEFUSED',
+    explode: 'BOMB DETONATED',
+    time: 'DEFENDERS HOLD',
+    eliminate: `${TEAMS[team]?.name || 'TEAM'} TAKES THE ROUND`,
+  }
+  match.events.push({ type: 'announce', text: why[reason] || 'ROUND OVER' })
+  if (match.scores[0] >= match.limit || match.scores[1] >= match.limit) {
+    match.finishReason = 'rounds'
+    finish(match, 'rounds')
+    return
+  }
+  if (!match.halftimeDone && match.roundNumber >= 3) {
+    match.halftimeDone = true
+    match.attackers = 1 - match.attackers
+    match.events.push({ type: 'announce', text: 'HALFTIME · SIDES SWITCH' })
+  }
+  match.roundPhase = 'gap'
+  match.roundLeft = clock.gap
+}
+
+function stepSearch(match, dt) {
+  if (match.mode !== 'snd' || match.roundPhase !== 'live' || match.phase !== 'live') return
+  const clock = sndClock()
+  const atk = match.attackers
+  const def = 1 - atk
+  const bomb = match.bomb
+  if (!bomb) return
+  if (bomb.state === 'carried') {
+    const p = match.players.find((o) => o.id === bomb.carrier && o.alive)
+    if (!p || p.team !== atk) {
+      bomb.state = 'dropped'
+      bomb.carrier = null
+    } else {
+      bomb.x = p.x
+      bomb.y = p.y + 0.4
+      bomb.z = p.z
+      const site = p.using ? siteNear(match, p) : null
+      if (site) {
+        bomb.plant += dt
+        bomb.site = site.id
+        if (bomb.plant >= clock.plant) {
+          bomb.state = 'planted'
+          bomb.carrier = null
+          bomb.x = site.x
+          bomb.y = (site.y || 0) + 0.25
+          bomb.z = site.z
+          bomb.fuse = clock.fuse
+          bomb.defuse = 0
+          p.obj++
+          p.score += 200
+          match.events.push({ type: 'announce', text: `BOMB PLANTED ${site.id}` })
+          pushMoment(match, p, `Planted ${site.id}`, 6, 'bomb')
+        }
+      } else bomb.plant = Math.max(0, bomb.plant - dt * 2)
+    }
+  } else if (bomb.state === 'dropped') {
+    bomb.plant = 0
+    for (const p of match.players) {
+      if (!p.alive || p.team !== atk) continue
+      if (Math.hypot(p.x - bomb.x, p.z - bomb.z) > 1.35) continue
+      if (Math.abs(p.y - bomb.y) > 2.2) continue
+      bomb.state = 'carried'
+      bomb.carrier = p.id
+      match.events.push({ type: 'announce', text: 'BOMB SECURED' })
+      break
+    }
+  }
+  if (bomb.state === 'planted') {
+    bomb.fuse -= dt
+    let defuser = null
+    for (const p of match.players) {
+      if (!p.alive || p.team !== def || !p.using) continue
+      if (Math.hypot(p.x - bomb.x, p.z - bomb.z) > 3.2) continue
+      if (Math.abs(p.y - bomb.y) > 2.4) continue
+      defuser = p
+      break
+    }
+    if (defuser) {
+      bomb.defuse += dt
+      if (bomb.defuse >= clock.defuse) {
+        bomb.state = 'defused'
+        defuser.obj++
+        defuser.score += 250
+        pushMoment(match, defuser, 'Defused the bomb', 7, 'defuse')
+        endRound(match, def, 'defuse')
+        return
+      }
+    } else bomb.defuse = Math.max(0, bomb.defuse - dt * 1.5)
+    if (bomb.fuse <= 0) {
+      bomb.state = 'exploded'
+      explode(match, bomb.x, bomb.y + 0.4, bomb.z, null, 180, 7)
+      endRound(match, atk, 'explode')
+      return
+    }
+  }
+  if (match.roundPhase !== 'live') return
+  const atkAlive = match.players.some((p) => p.alive && p.team === atk)
+  const defAlive = match.players.some((p) => p.alive && p.team === def)
+  if (!defAlive) { endRound(match, atk, 'eliminate'); return }
+  if (!atkAlive && bomb.state !== 'planted') { endRound(match, def, 'eliminate'); return }
+  if (match.timeLeft <= 0 && bomb.state !== 'planted') endRound(match, def, 'time')
 }
 
 function finish(match, reason) {
@@ -687,8 +1096,13 @@ export function snapshot(match, p) {
       grenades: p.grenades,
       reloading: p.reloading,
       bloom: round(p.bloom),
-      kills: p.kills, deaths: p.deaths, obj: p.obj, score: p.score,
+      kills: p.kills, deaths: p.deaths, obj: Math.floor(p.obj), score: Math.round(p.score),
       crouch: !!p.crouch,
+      lifeKills: p.lifeKills || 0,
+      uav: match.mode === 'ffa' ? p.uavLeft > 0 : (match.uavLeft[p.team] || 0) > 0,
+      prompt: promptFor(match, p),
+      slide: round(p.slide || 0),
+      talking: !!p.talking,
     },
     players: match.players.map((o) => ({
       id: o.id,
@@ -703,21 +1117,73 @@ export function snapshot(match, p) {
       alive: o.alive,
       hp: Math.max(0, Math.ceil(o.hp)),
       weapon: o.slot === 'secondary' ? o.secondary : o.primary,
-      kills: o.kills, deaths: o.deaths, obj: o.obj, score: o.score,
+      kills: o.kills, deaths: o.deaths, obj: Math.floor(o.obj), score: Math.round(o.score),
       ping: o.bot ? null : o.ping,
+      talking: !!o.talking,
+      lifeKills: o.lifeKills || 0,
     })),
     grenades: match.grenades.map((g) => ({ id: g.id, x: round(g.x), y: round(g.y), z: round(g.z), fuse: round(g.fuse) })),
     objectives: match.objectives.map((o) => ({
-      id: o.id, x: o.x, z: o.z, progress: round(o.progress), owner: o.owner,
+      id: o.id, x: o.x, y: o.y || 0, z: o.z, progress: round(o.progress), owner: o.owner,
     })),
+    bomb: bombSnap(match, p),
+    zone: zoneSnap(match),
+    round: match.mode === 'snd' ? {
+      n: match.roundNumber,
+      phase: match.roundPhase,
+      attackers: match.attackers,
+      left: round(match.roundLeft || 0),
+    } : null,
+    projectiles: (match.projectiles || []).map((r) => ({ id: r.id, x: round(r.x), y: round(r.y), z: round(r.z) })),
     props: match.map.solids.filter((s) => s.destructible).map((s) => ({ id: s.id, hp: s.alive === false ? 0 : Math.ceil(s.hp) })),
     events: match.events,
   }
 }
 
+function bombSnap(match, p) {
+  if (match.mode !== 'snd' || !match.bomb) return null
+  const clock = sndClock()
+  const b = match.bomb
+  return {
+    state: b.state,
+    x: round(b.x), y: round(b.y), z: round(b.z),
+    site: b.site,
+    carrier: b.carrier,
+    you: b.carrier === p.id,
+    plant: round((b.plant || 0) / clock.plant),
+    defuse: round((b.defuse || 0) / clock.defuse),
+    fuse: round(Math.max(0, b.fuse || 0)),
+    attackers: match.attackers,
+  }
+}
+
+function zoneSnap(match) {
+  if (match.mode !== 'hp') return null
+  const zones = zonesOf(match)
+  const z = zones[match.hpIndex % Math.max(1, zones.length)]
+  if (!z) return null
+  return {
+    id: z.id, x: z.x, y: z.y || 0, z: z.z, r: z.r || 5,
+    left: round(match.hpLeft),
+    owner: match.hpOwner,
+    index: match.hpIndex,
+  }
+}
+
+function promptFor(match, p) {
+  if (match.mode !== 'snd' || match.roundPhase !== 'live' || !p.alive || !match.bomb) return ''
+  const bomb = match.bomb
+  if (bomb.state === 'carried' && bomb.carrier === p.id && siteNear(match, p)) return 'plant'
+  if (bomb.state === 'planted' && p.team !== match.attackers && Math.hypot(p.x - bomb.x, p.z - bomb.z) <= 3.2) return 'defuse'
+  if (bomb.state === 'dropped' && p.team === match.attackers && Math.hypot(p.x - bomb.x, p.z - bomb.z) < 8) return 'pickup'
+  return ''
+}
+
 export function resultFor(match, p) {
   const winInfo = winnerOf(match)
   const gain = xpFor(p, match)
+  const ranked = [...match.players].sort((a, b) => b.score - a.score || b.kills - a.kills)
+  const potg = [...(match.moments || [])].sort((a, b) => b.value - a.value)[0] || null
   return {
     type: 'end',
     mode: match.mode,
@@ -728,9 +1194,14 @@ export function resultFor(match, p) {
     youWin: gain.win,
     xp: gain.xp,
     scores: match.scores.map(round),
+    potg: potg ? { name: potg.name, text: potg.text, weapon: potg.weapon, value: potg.value } : null,
+    top: ranked.slice(0, 3).map((o) => ({
+      id: o.id, name: o.name, bot: !!o.bot, team: o.team,
+      kills: o.kills, deaths: o.deaths, score: Math.round(o.score),
+    })),
     players: match.players.map((o) => ({
       id: o.id, name: o.name, bot: !!o.bot, team: o.team,
-      kills: o.kills, deaths: o.deaths, obj: o.obj, score: o.score, heads: o.heads,
+      kills: o.kills, deaths: o.deaths, obj: Math.floor(o.obj), score: Math.round(o.score), heads: o.heads,
     })),
   }
 }

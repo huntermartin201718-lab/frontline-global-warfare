@@ -78,6 +78,7 @@ export async function createGame({ canvas, audio, ui }) {
     metal: new THREE.MeshStandardMaterial({ color: 0x8d9398, roughness: 0.35, metalness: 0.75 }),
     dark: new THREE.MeshStandardMaterial({ color: 0x15171a, roughness: 0.4, metalness: 0.5 }),
     wood: new THREE.MeshStandardMaterial({ color: 0x6b4a2e, roughness: 0.7 }),
+    hazard: new THREE.MeshStandardMaterial({ color: 0xd6a423, roughness: 0.5, metalness: 0.3 }),
   }
 
   let map = null
@@ -85,6 +86,10 @@ export async function createGame({ canvas, audio, ui }) {
   let bounds = null
   let flags = new Map()
   let props = new Map()
+  let siteMarks = []
+  let zoneMesh = null
+  let bombMesh = null
+  const rockets = new Map()
   let quality = 'medium'
   const actors = new Map()
   const buffer = []
@@ -113,7 +118,13 @@ export async function createGame({ canvas, audio, ui }) {
   let yaw = 0.4
   let pitch = -0.2
   const keys = new Set()
-  const edges = { fire: false, jump: false, reload: false, grenade: false, slot: 0 }
+  const edges = { fire: false, jump: false, reload: false, grenade: false, slot: 0, slide: false }
+  const touch = {
+    on: false, x: 0, y: 0, fire: false, ads: false, sprint: false,
+    jump: false, reload: false, grenade: false, use: false, mic: false, fireEdge: false,
+  }
+  touch.on = detectTouch()
+  if (touch.on) document.body.classList.add('touch-ui')
   const xrEdges = {}
   let lastXR = 0
   let fpsFrames = 0
@@ -151,7 +162,10 @@ export async function createGame({ canvas, audio, ui }) {
     if (event.code === 'Digit1') edges.slot = 1
     if (event.code === 'Digit2') edges.slot = 2
     if (event.code === 'ControlLeft' || event.code === 'KeyC') {
-      if (!keys.has('crouch-edge')) crouchOn = !crouchOn
+      if (!keys.has('crouch-edge')) {
+        if (keys.has('ShiftLeft') || keys.has('ShiftRight')) edges.slide = true
+        crouchOn = !crouchOn
+      }
       keys.add('crouch-edge')
     }
   })
@@ -171,6 +185,7 @@ export async function createGame({ canvas, audio, ui }) {
   window.addEventListener('contextmenu', (event) => event.preventDefault())
   window.addEventListener('blur', () => keys.clear())
 
+  installTouch()
   build(cloneMap('harbor'))
   applyQuality(quality)
 
@@ -210,7 +225,7 @@ export async function createGame({ canvas, audio, ui }) {
     rig.position.set(rx, ry, rz)
     if (!presenting) {
       camera.position.set(0, eye, 0)
-      camera.rotation.set(-pitch, 0, 0)
+      camera.rotation.set(-pitch, 0, (me.slide || 0) * -0.4)
     }
     rig.updateMatrixWorld(true)
     const weapon = WEAPONS[snap?.you?.weapon] || WEAPONS.mk4
@@ -247,7 +262,10 @@ export async function createGame({ canvas, audio, ui }) {
     }
     syncActors()
     updateFlags()
+    syncBomb()
+    syncRockets()
     drawMini()
+    layoutTouch()
     updateCrosshair(weapon, adsWanted, speed)
     fx.update(dt)
     mountVrGun(weapon.id)
@@ -255,6 +273,7 @@ export async function createGame({ canvas, audio, ui }) {
 
   function simulateTick() {
     copyBody(prev, me)
+    me.speedMul = (WEAPONS[snap?.you?.weapon] || WEAPONS.mk4).weight || 1
     const input = gatherInput()
     input.seq = ++seq
     pending.push(input)
@@ -290,7 +309,7 @@ export async function createGame({ canvas, audio, ui }) {
     let oy = eyeHeight(snap?.you?.crouch)
     let oz = 0
     let f = 0, b = 0, l = 0, r = 0, sprint = 0, ads = 0, fire = 0, fireDown = 0
-    let jump = 0, reload = 0, grenade = 0, slot = 0
+    let jump = 0, reload = 0, grenade = 0, slot = 0, use = 0, slide = 0
     if (presenting) {
       const pads = xrPads()
       const ls = stick(pads.left)
@@ -313,6 +332,8 @@ export async function createGame({ canvas, audio, ui }) {
       if (edge(pads.left, 4, 'lx')) jump = 1
       if (edge(pads.left, 5, 'ly')) grenade = 1
       if (edge(pads.left, 1, 'lg')) crouchOn = !crouchOn
+      if (held(pads.left, 0)) use = 1
+      ui.onTalk?.(held(pads.right, 3))
       const right = hand('right')
       if (right) {
         right.getWorldQuaternion(tmpQ)
@@ -340,6 +361,25 @@ export async function createGame({ canvas, audio, ui }) {
       reload = edges.reload ? 1 : 0
       grenade = edges.grenade ? 1 : 0
       slot = edges.slot
+      use = keys.has('KeyF') || touch.use ? 1 : 0
+      slide = edges.slide ? 1 : 0
+      if (touch.on) {
+        const mag = Math.hypot(touch.x, touch.y)
+        f = touch.y < -0.28 ? 1 : 0
+        b = touch.y > 0.28 ? 1 : 0
+        l = touch.x < -0.28 ? 1 : 0
+        r = touch.x > 0.28 ? 1 : 0
+        sprint = mag > 0.82 || touch.sprint ? 1 : 0
+        ads = touch.ads ? 1 : 0
+        fire = touch.fire || edges.fire ? 1 : 0
+        fireDown = touch.fireEdge || edges.fire ? 1 : 0
+        jump = touch.jump || edges.jump ? 1 : 0
+        reload = touch.reload || edges.reload ? 1 : 0
+        grenade = touch.grenade || edges.grenade ? 1 : 0
+        if (touch.mic) ui.onTalk?.(true)
+        else if (!keys.has('KeyV')) ui.onTalk?.(false)
+      } else if (keys.has('KeyV')) ui.onTalk?.(true)
+      else ui.onTalk?.(false)
       aimYaw = yaw
       aimPitch = pitch
       moveYaw = yaw
@@ -349,9 +389,14 @@ export async function createGame({ canvas, audio, ui }) {
     edges.reload = false
     edges.grenade = false
     edges.slot = 0
+    edges.slide = false
+    touch.fireEdge = false
+    touch.jump = false
+    touch.reload = false
+    touch.grenade = false
     if (fire) keys.add('fire')
     return {
-      f, b, l, r, jump, sprint, crouch: crouchOn ? 1 : 0, ads, fire, fireDown, reload, grenade, slot,
+      f, b, l, r, jump, sprint, crouch: crouchOn ? 1 : 0, ads, fire, fireDown, reload, grenade, slot, use, slide,
       yaw: aimYaw, pitch: aimPitch, moveYaw, ox, oy, oz,
     }
   }
@@ -429,6 +474,7 @@ export async function createGame({ canvas, audio, ui }) {
       ui.onHurt?.(dir)
     }
     if (ev.type === 'kill') ui.onKill?.(ev)
+    if (ev.type === 'medal') ui.onMedal?.(ev)
     if (ev.type === 'announce' || ev.type === 'streak') ui.onAnnounce?.(ev.text || '')
     if (ev.type === 'captured') {
       audio.capture()
@@ -532,15 +578,29 @@ export async function createGame({ canvas, audio, ui }) {
   }
 
   function updateFlags() {
+    const dom = snap?.mode === 'dom'
     for (const obj of snap?.objectives || []) {
       const flag = flags.get(obj.id)
       if (!flag) continue
+      flag.group.visible = dom
       const color = obj.owner === 0 ? '#e0b15a' : obj.owner === 1 ? '#e23b3b' : '#d9d3c7'
       flag.cloth.color.set(color)
       flag.cloth.emissive.set(color)
       const raised = 0.35 + Math.abs(obj.progress) * 0.9
       flag.clothMesh.scale.y = 0.4 + raised
-      flag.clothMesh.position.y = 1.6 + raised * 0.2
+      flag.clothMesh.position.y = (obj.y || 0) + 1.6 + raised * 0.2
+    }
+    const snd = snap?.mode === 'snd'
+    for (const site of siteMarks) site.group.visible = snd
+    if (zoneMesh) {
+      const zone = snap?.zone
+      zoneMesh.visible = snap?.mode === 'hp' && !!zone
+      if (zone) {
+        zoneMesh.position.set(zone.x, (zone.y || 0) + 0.08, zone.z)
+        const color = zone.owner === 0 ? 0xe0b15a : zone.owner === 1 ? 0xe23b3b : 0xf4f1e8
+        zoneMesh.material.color.setHex(color)
+        zoneMesh.material.opacity = zone.owner == null ? 0.28 : 0.5
+      }
     }
   }
 
@@ -578,10 +638,22 @@ export async function createGame({ canvas, audio, ui }) {
       miniCtx.font = '700 12px sans-serif'
       miniCtx.fillText(o.id, sx(o.x) - 4, sy(o.z) + 4)
     }
+    if (snap.zone) {
+      miniCtx.strokeStyle = '#f4f1e8'
+      miniCtx.beginPath()
+      miniCtx.arc(sx(snap.zone.x), sy(snap.zone.z), 7, 0, Math.PI * 2)
+      miniCtx.stroke()
+    }
+    if (snap.bomb && snap.bomb.state !== 'carried') {
+      miniCtx.fillStyle = '#ffb15a'
+      miniCtx.fillRect(sx(snap.bomb.x) - 3, sy(snap.bomb.z) - 3, 6, 6)
+    }
     for (const p of snap.players) {
       if (!p.alive) continue
       const mine = p.id === snap.you.id
       const ally = snap.mode !== 'ffa' && p.team === snap.you.team
+      const near = Math.hypot(p.x - me.x, p.z - me.z) < 18
+      if (!mine && !ally && !snap.you?.uav && !near) continue
       miniCtx.fillStyle = mine ? '#f4f1e8' : ally ? '#9cba6a' : '#e23b3b'
       miniCtx.beginPath()
       miniCtx.arc(sx(mine ? me.x : p.x), sy(mine ? me.z : p.z), mine ? 3.5 : 2.5, 0, Math.PI * 2)
@@ -646,7 +718,61 @@ export async function createGame({ canvas, audio, ui }) {
       flags.set(obj.id, flag)
       world.add(flag.group)
     }
+    siteMarks = []
+    for (const site of next.sites || []) {
+      const mark = makeSite(site)
+      siteMarks.push(mark)
+      world.add(mark.group)
+    }
+    zoneMesh = new THREE.Mesh(
+      new THREE.RingGeometry(4.2, 4.7, 28),
+      new THREE.MeshBasicMaterial({ color: 0xf4f1e8, transparent: true, opacity: 0.35, side: THREE.DoubleSide }),
+    )
+    zoneMesh.rotation.x = -Math.PI / 2
+    zoneMesh.visible = false
+    world.add(zoneMesh)
+    bombMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.38, 0.22, 0.55),
+      new THREE.MeshStandardMaterial({ color: 0x24180f, emissive: 0xff8a2a, emissiveIntensity: 0.35, roughness: 0.45 }),
+    )
+    bombMesh.visible = false
+    world.add(bombMesh)
+    for (const mesh of rockets.values()) mesh.removeFromParent()
+    rockets.clear()
     applyQuality(quality)
+  }
+
+  function syncBomb() {
+    if (!bombMesh) return
+    const bomb = snap?.bomb
+    const show = snap?.mode === 'snd' && bomb && bomb.state !== 'carried' && bomb.state !== 'defused' && bomb.state !== 'exploded'
+    bombMesh.visible = !!show
+    if (!show) return
+    bombMesh.position.set(bomb.x, (bomb.y || 0.3), bomb.z)
+    bombMesh.material.emissiveIntensity = bomb.state === 'planted' ? 0.9 : 0.25
+  }
+
+  function syncRockets() {
+    const list = snap?.projectiles || []
+    const seen = new Set()
+    for (const rocket of list) {
+      seen.add(rocket.id)
+      let mesh = rockets.get(rocket.id)
+      if (!mesh) {
+        mesh = new THREE.Mesh(
+          new THREE.SphereGeometry(0.14, 6, 5),
+          new THREE.MeshBasicMaterial({ color: 0xffb15a }),
+        )
+        world.add(mesh)
+        rockets.set(rocket.id, mesh)
+      }
+      mesh.position.set(rocket.x, rocket.y, rocket.z)
+    }
+    for (const [id, mesh] of rockets) {
+      if (seen.has(id)) continue
+      mesh.removeFromParent()
+      rockets.delete(id)
+    }
   }
 
   function propMesh(solid) {
@@ -710,18 +836,51 @@ export async function createGame({ canvas, audio, ui }) {
       mesh.position.set(d.x, 2.4, d.z)
       return mesh
     }
+    if (d.type === 'pine') {
+      const s = d.s || 1
+      const group = new THREE.Group()
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.08 * s, 0.14 * s, 1.1 * s, 5), mats.wood)
+      trunk.position.set(d.x, 0.55 * s, d.z)
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(0.7 * s, 2.1 * s, 6), mats.pine)
+      cone.position.set(d.x, 1.7 * s, d.z)
+      group.add(trunk, cone)
+      return group
+    }
+    if (d.type === 'drift') {
+      const mesh = new THREE.Mesh(new THREE.DodecahedronGeometry(0.45 * (d.s || 1), 0), mats.snow)
+      mesh.scale.y = 0.45
+      mesh.position.set(d.x, 0.15, d.z)
+      return mesh
+    }
+    if (d.type === 'water') {
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(d.w, d.d), mats.water)
+      mesh.rotation.x = -Math.PI / 2
+      mesh.position.set(d.x, 0.02, d.z)
+      return mesh
+    }
+    if (d.type === 'crane') {
+      const group = new THREE.Group()
+      const mast = new THREE.Mesh(new THREE.BoxGeometry(0.28, 7, 0.28), mats.rust)
+      mast.position.set(d.x, 3.5, d.z)
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(6.5, 0.18, 0.18), mats.hazard)
+      arm.position.set(d.x + 2.2, 6.8, d.z)
+      group.add(mast, arm)
+      return group
+    }
     return new THREE.Group()
   }
 
   function applyQuality(next) {
     quality = next
     const presenting = renderer.xr.isPresenting
-    const pr = next === 'high' ? 1.6 : next === 'low' ? 1 : 1.25
+    const phone = touch.on && !presenting
+    let pr = next === 'high' ? 1.5 : next === 'low' ? 1 : 1.2
+    if (phone) pr = next === 'high' ? 1 : next === 'low' ? 0.7 : 0.85
     if (!presenting) renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, pr))
-    const shadows = next !== 'low' && !presenting
+    const shadows = next !== 'low' && !presenting && !(phone && next !== 'high')
     renderer.shadowMap.enabled = shadows
     sun.castShadow = shadows
-    const size = next === 'high' ? 2048 : 1024
+    const size = phone ? 512 : next === 'high' ? 2048 : 1024
     if (sun.shadow.mapSize.x !== size) {
       sun.shadow.mapSize.set(size, size)
       sun.shadow.map?.dispose()
@@ -880,7 +1039,7 @@ export async function createGame({ canvas, audio, ui }) {
       if (!value) return
       ui.send?.({
         f: 0, b: 0, l: 0, r: 0, jump: 0, sprint: 0, crouch: crouchOn ? 1 : 0, ads: 0,
-        fire: 0, fireDown: 0, reload: 0, grenade: 0, slot: 0,
+        fire: 0, fireDown: 0, reload: 0, grenade: 0, slot: 0, use: 0, slide: 0,
         yaw, pitch, moveYaw: yaw, ox: 0, oy: eyeHeight(false), oz: 0, seq: ++seq,
       })
     },
@@ -912,12 +1071,118 @@ export async function createGame({ canvas, audio, ui }) {
     emulated: () => !!emu,
   }
 
+  function installTouch() {
+    const stick = document.getElementById('stick')
+    const look = document.getElementById('look')
+    const nub = document.getElementById('nub')
+    if (!stick || !look) return
+    let sid = null
+    const origin = { x: 0, y: 0 }
+    const max = 54
+    stick.addEventListener('pointerdown', (event) => {
+      sid = event.pointerId
+      stick.setPointerCapture?.(event.pointerId)
+      origin.x = event.clientX
+      origin.y = event.clientY
+      event.preventDefault()
+    })
+    stick.addEventListener('pointermove', (event) => {
+      if (event.pointerId !== sid) return
+      touch.x = clamp((event.clientX - origin.x) / max, -1, 1)
+      touch.y = clamp((event.clientY - origin.y) / max, -1, 1)
+      if (nub) nub.style.transform = `translate(${touch.x * 26}px, ${touch.y * 26}px)`
+    })
+    const endStick = (event) => {
+      if (event.pointerId !== sid) return
+      sid = null
+      touch.x = 0
+      touch.y = 0
+      if (nub) nub.style.transform = 'translate(0,0)'
+    }
+    stick.addEventListener('pointerup', endStick)
+    stick.addEventListener('pointercancel', endStick)
+
+    let lid = null
+    const last = { x: 0, y: 0 }
+    look.addEventListener('pointerdown', (event) => {
+      if (event.target !== look) return
+      lid = event.pointerId
+      look.setPointerCapture?.(event.pointerId)
+      last.x = event.clientX
+      last.y = event.clientY
+      event.preventDefault()
+    })
+    look.addEventListener('pointermove', (event) => {
+      if (event.pointerId !== lid) return
+      yaw -= (event.clientX - last.x) * sens * 1.2
+      pitch = clamp(pitch - (event.clientY - last.y) * sens * 1.2, -1.3, 1.3)
+      last.x = event.clientX
+      last.y = event.clientY
+    })
+    look.addEventListener('pointerup', (event) => { if (event.pointerId === lid) lid = null })
+    look.addEventListener('pointercancel', (event) => { if (event.pointerId === lid) lid = null })
+
+    const holds = new Map()
+    const press = (act, down) => {
+      if (act === 'fire') {
+        touch.fire = down
+        if (down) touch.fireEdge = true
+      }
+      if (act === 'ads') touch.ads = down
+      if (act === 'use') touch.use = down
+      if (act === 'mic') {
+        touch.mic = down
+        ui.onTalk?.(down)
+      }
+      if (!down) return
+      if (act === 'jump') touch.jump = true
+      if (act === 'reload') touch.reload = true
+      if (act === 'grenade') touch.grenade = true
+      if (act === 'sprint') touch.sprint = !touch.sprint
+      if (act === 'crouch') {
+        if (touch.sprint || Math.hypot(touch.x, touch.y) > 0.7) edges.slide = true
+        crouchOn = !crouchOn
+      }
+    }
+    document.getElementById('touch-buttons')?.addEventListener('pointerdown', (event) => {
+      const button = event.target.closest('button')
+      const act = button?.dataset.act
+      if (!act) return
+      event.preventDefault()
+      event.stopPropagation()
+      button.setPointerCapture?.(event.pointerId)
+      holds.set(event.pointerId, act)
+      press(act, true)
+      button.classList.toggle('on', act === 'sprint' ? touch.sprint : act === 'crouch' ? crouchOn : true)
+    })
+    window.addEventListener('pointerup', (event) => {
+      const act = holds.get(event.pointerId)
+      if (!act) return
+      holds.delete(event.pointerId)
+      press(act, false)
+      const button = document.querySelector(`#touch-buttons [data-act="${act}"]`)
+      if (act === 'fire' || act === 'ads' || act === 'use' || act === 'mic') button?.classList.remove('on')
+    })
+  }
+
+  function layoutTouch() {
+    const el = document.getElementById('touch')
+    const rotate = document.getElementById('rotate')
+    const show = touch.on && phase !== 'menu' && !renderer.xr.isPresenting
+    el?.classList.toggle('hidden', !show)
+    const portrait = show && window.innerHeight > window.innerWidth + 30
+    rotate?.classList.toggle('hidden', !portrait)
+  }
+
   function makeGun(id, scale) {
     const spec = {
       mk4: [[0, 0, -0.12, 0.05, 0.07, 0.32, 'poly'], [0, 0.02, -0.4, 0.02, 0.02, 0.34, 'metal'], [0, -0.09, -0.08, 0.03, 0.14, 0.05, 'dark'], [0, 0.01, 0.16, 0.04, 0.07, 0.18, 'poly'], [0, 0.055, -0.16, 0.018, 0.03, 0.08, 'dark']],
       viper: [[0, 0, -0.08, 0.05, 0.07, 0.22, 'poly'], [0, 0.02, -0.26, 0.02, 0.02, 0.18, 'metal'], [0, -0.08, -0.04, 0.03, 0.12, 0.04, 'dark'], [0, 0, 0.08, 0.045, 0.06, 0.1, 'poly']],
       longshot: [[0, 0, -0.05, 0.04, 0.06, 0.42, 'poly'], [0, 0.02, -0.42, 0.016, 0.016, 0.46, 'metal'], [0, 0.07, -0.08, 0.03, 0.04, 0.16, 'dark'], [0, -0.02, 0.22, 0.035, 0.06, 0.16, 'wood'], [0, -0.08, 0.02, 0.028, 0.1, 0.04, 'dark']],
       breacher: [[0, 0, -0.08, 0.06, 0.07, 0.28, 'wood'], [0, 0.02, -0.28, 0.03, 0.03, 0.22, 'metal'], [0, -0.02, 0.02, 0.055, 0.05, 0.12, 'dark'], [0, -0.08, 0.08, 0.03, 0.1, 0.04, 'poly']],
+      saw: [[0, 0, -0.16, 0.07, 0.09, 0.42, 'poly'], [0, 0.03, -0.48, 0.025, 0.025, 0.28, 'metal'], [0, -0.08, 0.02, 0.045, 0.1, 0.16, 'dark'], [0.06, -0.02, -0.05, 0.08, 0.06, 0.22, 'poly']],
+      kestrel: [[0, 0, -0.1, 0.045, 0.06, 0.36, 'poly'], [0, 0.02, -0.4, 0.018, 0.018, 0.32, 'metal'], [0, 0.07, -0.12, 0.028, 0.035, 0.14, 'dark'], [0, -0.08, 0.02, 0.03, 0.11, 0.045, 'wood']],
+      pike: [[0, 0, -0.12, 0.08, 0.08, 0.34, 'dark'], [0, 0.02, -0.38, 0.045, 0.045, 0.28, 'metal'], [0, -0.08, 0.04, 0.04, 0.1, 0.08, 'poly'], [0, 0.06, -0.2, 0.03, 0.04, 0.1, 'hazard']],
       sidearm: [[0, 0, -0.04, 0.035, 0.06, 0.14, 'poly'], [0, 0.015, -0.14, 0.016, 0.016, 0.1, 'metal'], [0, -0.06, 0.01, 0.028, 0.09, 0.035, 'dark']],
     }
     const group = new THREE.Group()
@@ -935,7 +1200,10 @@ export async function createGame({ canvas, audio, ui }) {
 }
 
 function blankBody() {
-  return { x: 0, y: 8, z: 18, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, crouch: false, grounded: true, coyote: 0 }
+  return {
+    x: 0, y: 8, z: 18, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0,
+    crouch: false, grounded: true, coyote: 0, slide: 0, slideX: 1, slideZ: 0, speedMul: 1,
+  }
 }
 
 function copyBody(target, source) {
@@ -944,6 +1212,9 @@ function copyBody(target, source) {
   target.grounded = source.grounded
   target.crouch = source.crouch
   target.coyote = source.coyote
+  target.slide = source.slide || 0
+  target.slideX = source.slideX || 0
+  target.slideZ = source.slideZ || 0
 }
 
 function makeSoldier(color, team) {
@@ -995,18 +1266,37 @@ function makeFlag(obj) {
     new THREE.CylinderGeometry(0.05, 0.05, 2.4, 6),
     new THREE.MeshStandardMaterial({ color: 0x222222, metalness: 0.6, roughness: 0.4 }),
   )
-  pole.position.set(obj.x, 1.2, obj.z)
+  const y = obj.y || 0
+  pole.position.set(obj.x, y + 1.2, obj.z)
   const cloth = new THREE.MeshStandardMaterial({ color: 0xd9d3c7, emissive: 0x222222, roughness: 0.5 })
   const clothMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.45), cloth)
-  clothMesh.position.set(obj.x + 0.4, 2.1, obj.z)
+  clothMesh.position.set(obj.x + 0.4, y + 2.1, obj.z)
   const ring = new THREE.Mesh(
     new THREE.RingGeometry(3.6, 4.05, 28),
     new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.28, side: THREE.DoubleSide }),
   )
   ring.rotation.x = -Math.PI / 2
-  ring.position.set(obj.x, 0.05, obj.z)
+  ring.position.set(obj.x, y + 0.05, obj.z)
   group.add(pole, clothMesh, ring)
   return { group, cloth, clothMesh }
+}
+
+function makeSite(site) {
+  const group = new THREE.Group()
+  const y = site.y || 0
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry((site.r || 3.2) - 0.18, site.r || 3.2, 28),
+    new THREE.MeshBasicMaterial({ color: 0xffb15a, transparent: true, opacity: 0.55, side: THREE.DoubleSide }),
+  )
+  ring.rotation.x = -Math.PI / 2
+  ring.position.set(site.x, y + 0.06, site.z)
+  const post = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.06, 0.06, 1.4, 5),
+    new THREE.MeshStandardMaterial({ color: 0x24180f, roughness: 0.5, metalness: 0.4 }),
+  )
+  post.position.set(site.x, y + 0.7, site.z)
+  group.add(ring, post)
+  return { group }
 }
 
 function makeVrHud() {
@@ -1040,7 +1330,8 @@ function makeVrHud() {
       ctx.fillStyle = you.hp < 35 ? '#e23b3b' : '#d7d2c6'
       ctx.fillText(`HP ${you.hp}`, 28, 168)
       ctx.fillText(`FRAG ${you.grenades}`, 220, 168)
-      const score = snap.mode === 'ffa' ? `K ${you.kills}` : `${snap.scores[0]}  -  ${snap.scores[1]}`
+      ctx.fillText(snap.you?.talking ? 'MIC LIVE' : 'R-STICK MIC', 300, 214)
+      const score = snap.mode === 'ffa' ? `K ${you.kills}` : `${Math.floor(snap.scores[0])}  -  ${Math.floor(snap.scores[1])}`
       ctx.fillStyle = '#f4f1e8'
       ctx.fillText(score, 28, 214)
       tex.needsUpdate = true
@@ -1100,6 +1391,13 @@ function createMaterials() {
   mats.sandbag = common(maps.sandbag, { color: 0xffffff, roughness: 0.95 })
   mats.asphalt = common(maps.asphalt, { color: 0xffffff, roughness: 0.9 })
   mats.sand = common(maps.sand, { color: 0xd7bf86, roughness: 1 })
+  mats.snow = common(texSnow(), { color: 0xffffff, roughness: 0.96 })
+  mats.ice = common(texIce(), { color: 0xffffff, roughness: 0.22, metalness: 0.18 })
+  mats.pier = common(texPier(), { color: 0xffffff, roughness: 0.86, metalness: 0.12 })
+  mats.container = common(texContainer(), { color: 0xffffff, roughness: 0.55, metalness: 0.4 })
+  mats.rust = common(texRust(), { color: 0xffffff, roughness: 0.82, metalness: 0.28 })
+  mats.pine = new THREE.MeshStandardMaterial({ color: 0x2c5a38, roughness: 0.9 })
+  mats.water = new THREE.MeshStandardMaterial({ color: 0x1c4c56, roughness: 0.18, metalness: 0.45, transparent: true, opacity: 0.86 })
   mats.barrel = new THREE.MeshStandardMaterial({ color: 0x8d3a28, roughness: 0.45, metalness: 0.55 })
   mats.hazard = new THREE.MeshStandardMaterial({ color: 0xd6a423, roughness: 0.5, metalness: 0.3 })
   mats.wood = new THREE.MeshStandardMaterial({ color: 0x6a4a30, roughness: 0.8 })
@@ -1219,6 +1517,57 @@ function texAsphalt() {
     }
   })
 }
+function texSnow() {
+  return canvasTex((g) => {
+    g.fillStyle = '#e7eef3'
+    g.fillRect(0, 0, 256, 256)
+    for (let i = 0; i < 500; i++) {
+      g.fillStyle = `rgba(255,255,255,${0.15 + Math.random() * 0.4})`
+      g.fillRect(Math.random() * 256, Math.random() * 256, 3, 2)
+    }
+  })
+}
+function texIce() {
+  return canvasTex((g) => {
+    g.fillStyle = '#d5e6f2'
+    g.fillRect(0, 0, 256, 256)
+    g.strokeStyle = 'rgba(255,255,255,0.45)'
+    for (let i = 0; i < 8; i++) {
+      g.beginPath()
+      g.moveTo(Math.random() * 256, 0)
+      g.lineTo(Math.random() * 256, 256)
+      g.stroke()
+    }
+  })
+}
+function texPier() {
+  return canvasTex((g) => {
+    g.fillStyle = '#4a554e'
+    g.fillRect(0, 0, 256, 256)
+    g.strokeStyle = 'rgba(20,24,22,0.45)'
+    for (let y = 0; y < 256; y += 32) g.strokeRect(0, y, 256, 32)
+  })
+}
+function texContainer() {
+  return canvasTex((g) => {
+    g.fillStyle = '#2f6f86'
+    g.fillRect(0, 0, 256, 256)
+    g.fillStyle = '#d6a423'
+    g.fillRect(0, 40, 256, 18)
+    g.fillStyle = 'rgba(0,0,0,0.18)'
+    for (let x = 0; x < 256; x += 64) g.fillRect(x, 0, 4, 256)
+  })
+}
+function texRust() {
+  return canvasTex((g) => {
+    g.fillStyle = '#8a4a32'
+    g.fillRect(0, 0, 256, 256)
+    for (let i = 0; i < 400; i++) {
+      g.fillStyle = `rgba(60,24,12,${Math.random() * 0.35})`
+      g.fillRect(Math.random() * 256, Math.random() * 256, 8, 5)
+    }
+  })
+}
 function texSand() {
   return canvasTex((g) => {
     const img = g.createImageData(256, 256)
@@ -1258,6 +1607,15 @@ function stick(gp) {
   const x = gp.axes.length >= 4 ? gp.axes[2] : gp.axes[0] || 0
   const y = gp.axes.length >= 4 ? gp.axes[3] : gp.axes[1] || 0
   return [Math.abs(x) < 0.18 ? 0 : x, Math.abs(y) < 0.18 ? 0 : y]
+}
+
+function detectTouch() {
+  try {
+    if (new URLSearchParams(location.search).get('touch') === '1') return true
+  } catch { /* no location in tests */ }
+  const coarse = window.matchMedia?.('(pointer: coarse)')?.matches
+  const noHover = window.matchMedia?.('(hover: none)')?.matches
+  return !!coarse || (!!noHover && navigator.maxTouchPoints > 0)
 }
 
 function isTyping(event) {

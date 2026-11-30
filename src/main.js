@@ -2,6 +2,7 @@ import { MODES, OPERATORS, TEAMS, rankFor, xpProgress } from '../shared/constant
 import { PRIMARIES, WEAPONS } from '../shared/weapons.js'
 import { createAudio } from './audio.js'
 import { createGame } from './game.js'
+import { createVoice } from './voice.js'
 
 const $ = (id) => document.getElementById(id)
 const save = (k, v) => localStorage.setItem(k, v)
@@ -11,7 +12,7 @@ const state = {
   name: load('fl-name', 'Recruit'),
   operator: load('fl-op', 'ranger'),
   primary: load('fl-primary', 'mk4'),
-  quality: load('fl-quality', 'medium'),
+  quality: load('fl-quality', window.matchMedia?.('(pointer: coarse)')?.matches ? 'low' : 'medium'),
   sens: Number(load('fl-sens', '100')),
   turn: load('fl-turn', 'smooth'),
   muted: load('fl-mute', '0') === '1',
@@ -23,6 +24,7 @@ const state = {
 }
 
 const audio = createAudio()
+const voice = createVoice({ send, toast })
 const canvas = $('view')
 let game
 
@@ -72,6 +74,8 @@ function connect() {
       paintMatch(msg)
     } else if (msg.type === 'end') {
       showResults(msg)
+    } else if (msg.type === 'voice-signal') {
+      voice.signal(msg)
     } else if (msg.type === 'err') toast(msg.msg)
     else if (msg.type === 'pong') state.ping = Math.round(performance.now() - msg.n)
   })
@@ -137,6 +141,10 @@ function paintMatch(snap) {
     $('reserve').textContent = you.reserve
     $('gun-name').textContent = (WEAPONS[you.weapon] || WEAPONS.mk4).name
     $('nades').textContent = `FRAG ${you.grenades}`
+    $('streak').textContent = you.lifeKills ? `STREAK ${you.lifeKills}` : ''
+    $('obj-line').textContent = objectiveLine(snap)
+    paintVoice(snap)
+    voice.sync(snap)
     $('hp-num').textContent = you.hp
     $('hp-bar').style.transform = `scaleX(${Math.max(0, you.hp) / 100})`
     $('hp-bar').style.filter = you.hp < 35 ? 'hue-rotate(-40deg)' : ''
@@ -144,7 +152,8 @@ function paintMatch(snap) {
     $('compass-strip').style.transform = `translateX(${-(((yaw % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) / (Math.PI * 2) * 220}px)`
     if (!you.alive) {
       show('respawn')
-      $('respawn-count').textContent = Math.ceil(you.respawnLeft)
+      const waiting = snap.mode === 'snd' && snap.round?.phase === 'live'
+      $('respawn-count').textContent = waiting ? 'ROUND' : Math.ceil(you.respawnLeft)
     } else hide('respawn')
     if (keys.has('Tab')) paintBoard(snap)
   }
@@ -153,6 +162,45 @@ function paintMatch(snap) {
 function paintBoard(snap) {
   const rows = [...snap.players].sort((a, b) => b.score - a.score || b.kills - a.kills)
   $('board-body').innerHTML = rows.map((p) => `<tr class="${p.id === snap.you.id ? 'me' : ''}"><td>${p.bot ? 'BOT' : ''}</td><td>${p.name}</td><td>${p.kills}</td><td>${p.deaths}</td><td>${p.obj}</td><td>${p.score}</td><td>${p.ping ?? '—'}</td></tr>`).join('')
+}
+
+function objectiveLine(snap) {
+  if (snap.mode === 'snd' && snap.bomb) {
+    const bomb = snap.bomb
+    const attack = snap.you.team === bomb.attackers
+    if (snap.you.prompt === 'plant') return 'HOLD F TO PLANT'
+    if (snap.you.prompt === 'defuse') return `HOLD F TO DEFUSE ${Math.round(bomb.defuse * 100)}%`
+    if (bomb.state === 'planted') return `PLANTED ${bomb.site || ''} · ${clock(bomb.fuse)}`
+    if (bomb.you) return `CARRYING · ROUND ${snap.round?.n || 1}`
+    if (bomb.state === 'dropped' && attack) return 'BOMB DOWN'
+    return `${attack ? 'ATTACK' : 'DEFEND'} · ROUND ${snap.round?.n || 1}`
+  }
+  if (snap.mode === 'hp' && snap.zone) {
+    const who = snap.zone.owner == null ? 'OPEN' : snap.zone.owner === snap.you.team ? 'HELD' : 'ENEMY'
+    return `ZONE ${snap.zone.id} · ${who} · ${clock(snap.zone.left)}`
+  }
+  return ''
+}
+
+let voiceKey = ''
+function paintVoice(snap) {
+  const humans = snap.players.filter((p) => !p.bot)
+  const key = humans.map((p) => p.id).join('|')
+  const list = $('voice-list')
+  if (key !== voiceKey) {
+    voiceKey = key
+    list.innerHTML = humans.map((p) => {
+      const mine = p.id === snap.you.id
+      return `<li data-id="${p.id}"><span>${p.name}${mine ? ' · you' : ''}</span>${mine ? '' : `<button type="button" data-mute="${p.id}">${voice.muted(p.id) ? 'Unmute' : 'Mute'}</button>`}</li>`
+    }).join('') || '<li><span>Waiting for another human</span></li>'
+  }
+  for (const li of list.querySelectorAll('li[data-id]')) {
+    const p = humans.find((row) => row.id === li.dataset.id)
+    li.classList.toggle('talk', !!p?.talking)
+  }
+  const mode = voice.mode()
+  $('voice-state').textContent = mode === 'off' ? 'Voice muted' : mode === 'prox' ? 'Proximity' : 'Team voice'
+  $('ptt').classList.toggle('live', voice.talking())
 }
 
 function clock(s) {
@@ -203,18 +251,26 @@ function showResults(msg) {
   hide('lobby')
   hide('pause')
   show('results')
+  voice.sync({ phase: 'waiting', you: state.snap?.you, players: [] })
   game.setPaused(true)
   document.exitPointerLock?.()
   const win = msg.youWin ? 'Victory' : msg.winner?.tied ? 'Draw' : 'Defeat'
   $('result-title').textContent = win
-  $('result-reason').textContent = msg.reason === 'score' ? 'Score limit' : 'Time'
+  const reasons = { score: 'Score limit', time: 'Time', rounds: 'Round limit' }
+  $('result-reason').textContent = reasons[msg.reason] || 'Cease fire'
   const prof = msg.profile
   $('result-xp').textContent = prof
     ? `+${msg.xp} XP · ${rankFor(prof.level)} · level ${prof.level}`
     : `+${msg.xp} XP`
   if (prof) { state.profile = prof; paintProfile() }
+  const potg = $('potg')
+  if (msg.potg) {
+    potg.classList.remove('hidden')
+    potg.innerHTML = `<span>Play of the game</span><b>${msg.potg.name}</b><small>${msg.potg.text}</small>`
+  } else potg.classList.add('hidden')
+  const topIds = new Set((msg.top || []).map((p) => p.id))
   const rows = [...msg.players].sort((a, b) => b.score - a.score || b.kills - a.kills)
-  $('result-body').innerHTML = rows.map((p, i) => `<tr><td>${i + 1}</td><td>${p.name}${p.bot ? ' · bot' : ''}</td><td>${p.kills}</td><td>${p.deaths}</td><td>${p.obj}</td><td>${p.score}</td></tr>`).join('')
+  $('result-body').innerHTML = rows.map((p, i) => `<tr class="${topIds.has(p.id) && i < 3 ? 'top' : ''}"><td>${i + 1}</td><td>${p.name}${p.bot ? ' · bot' : ''}</td><td>${p.kills}</td><td>${p.deaths}</td><td>${p.obj}</td><td>${p.score}</td></tr>`).join('')
   state.lastMode = msg.mode
 }
 
@@ -240,6 +296,11 @@ function buildPickers() {
   document.querySelector(`#quality [data-q="${state.quality}"]`)?.classList.add('on')
   $('sens').value = state.sens
   $('turn').value = state.turn
+  const voiceSelect = $('voice-mode')
+  if (voiceSelect) {
+    voiceSelect.value = voice.mode()
+    voice.setMode(voiceSelect.value)
+  }
   $('mute').textContent = state.muted ? 'Sound off' : 'Sound on'
 }
 
@@ -335,6 +396,37 @@ function bootUi() {
     save('fl-turn', state.turn)
     game.setTurn(state.turn)
   })
+  $('voice-mode')?.addEventListener('change', () => {
+    voice.setMode($('voice-mode').value)
+    voice.resume()
+  })
+  $('ptt')?.addEventListener('pointerdown', (event) => {
+    event.preventDefault()
+    voice.resume()
+    voice.setTalking(true)
+    $('ptt').classList.add('live')
+  })
+  const releasePtt = () => {
+    voice.setTalking(false)
+    $('ptt')?.classList.remove('live')
+  }
+  $('ptt')?.addEventListener('pointerup', releasePtt)
+  $('ptt')?.addEventListener('pointercancel', releasePtt)
+  $('voice-list')?.addEventListener('click', (event) => {
+    const id = event.target?.dataset?.mute
+    if (!id) return
+    voice.toggleMute(id)
+    event.target.textContent = voice.muted(id) ? 'Unmute' : 'Mute'
+  })
+  $('full')?.addEventListener('click', async () => {
+    const root = document.documentElement
+    try {
+      if (!document.fullscreenElement) await root.requestFullscreen?.()
+      else await document.exitFullscreen?.()
+    } catch {
+      toast('iOS Safari has no page fullscreen. Add to Home Screen, or rotate and play from the browser chrome.')
+    }
+  })
   for (const id of ['enter-vr', 'hud-vr', 'pause-vr']) {
     $(id).addEventListener('click', async () => {
       audio.resume()
@@ -343,6 +435,7 @@ function bootUi() {
     })
   }
   canvas.addEventListener('click', () => {
+    if (document.body.classList.contains('touch-ui')) return
     if (state.snap && (state.snap.phase === 'live' || state.snap.phase === 'waiting') && $('pause').classList.contains('hidden') && !game.debugState().presenting) {
       canvas.requestPointerLock?.()
     }
@@ -380,15 +473,38 @@ async function openBoard() {
 }
 
 let hurt = 0
+const announceQ = []
+let announcing = false
+function pumpAnnounce() {
+  const text = announceQ.shift()
+  const el = $('announce')
+  if (!text || !el) { announcing = false; return }
+  announcing = true
+  el.textContent = text
+  el.classList.remove('show')
+  void el.offsetWidth
+  el.classList.add('show')
+  setTimeout(pumpAnnounce, 1050)
+}
 const ui = {
   send: (input) => send({ type: 'input', ...input }),
+  onTalk(on) { voice.setTalking(on) },
   onHit(ev) {
     audio.hit(ev.kill)
+    if (ev.kill) audio.medal()
     const mark = $('hitmarker')
     mark.classList.toggle('kill', !!ev.kill)
+    mark.classList.toggle('hs', !!ev.hs)
     mark.classList.remove('show')
     void mark.offsetWidth
     mark.classList.add('show')
+    if (ev.damage) {
+      const floater = document.createElement('span')
+      floater.className = `floater${ev.hs ? ' hs' : ''}${ev.kill ? ' kill' : ''}`
+      floater.textContent = ev.hs ? `${ev.damage} HS` : String(ev.damage)
+      $('floaters')?.appendChild(floater)
+      setTimeout(() => floater.remove(), 480)
+    }
   },
   onHurt() {
     hurt = 1
@@ -407,8 +523,16 @@ const ui = {
   },
   onAnnounce(text) {
     if (!text) return
-    const el = $('announce')
-    el.textContent = text
+    audio.medal()
+    announceQ.push(text)
+    if (!announcing) pumpAnnounce()
+  },
+  onMedal(ev) {
+    if (!ev?.text || ev.id !== state.snap?.you?.id) return
+    audio.medal()
+    const el = $('medal')
+    if (!el) return
+    el.textContent = ev.text
     el.classList.remove('show')
     void el.offsetWidth
     el.classList.add('show')
@@ -430,7 +554,7 @@ async function boot() {
     enterXR: () => game.enterXR(),
     state: () => game.debugState(),
     queue: (mode = 'tdm') => send({ type: 'queue', mode }),
-    create: () => send({ type: 'create', mode: 'tdm', map: 'harbor', bots: true }),
+    create: (mode = 'tdm', map = 'harbor') => send({ type: 'create', mode, map, bots: true }),
     join: (code) => send({ type: 'join', code }),
     start: () => send({ type: 'start' }),
   }

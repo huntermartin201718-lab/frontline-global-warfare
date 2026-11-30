@@ -90,6 +90,118 @@ assert(dom.scores[0] > before, `domination scores, score=${dom.scores[0].toFixed
 const barrels = boom.map.solids.filter((s) => s.explosive)
 assert(barrels.length > 0, 'depot barrels exist')
 
+const snd = createMatch({ mode: 'snd', mapId: 'depot', fillBots: false })
+const atk = fighter('Attacker')
+const def = fighter('Defender')
+addHuman(snd, atk)
+addHuman(snd, def)
+beginMatch(snd)
+assert(snd.bomb && snd.bomb.carrier === atk.id, 'attackers spawn with the bomb')
+const siteA = snd.map.sites[0]
+debugTeleport(snd, atk, siteA.x, siteA.y || 0, siteA.z)
+debugTeleport(snd, def, siteA.x + 14, 0, siteA.z)
+atk.spawnLock = 0
+def.spawnLock = 0
+for (let i = 0; i < 20; i++) {
+  atk.queue.push(aimInput(0, 0, { fire: 0, fireDown: 0, use: 1, ads: 0 }))
+  updateMatch(snd, 1 / 30)
+}
+assert(snd.bomb.state === 'planted', `bomb plants, state=${snd.bomb.state} plant=${snd.bomb.plant}`)
+for (let i = 0; i < 30; i++) updateMatch(snd, 1 / 30)
+assert(snd.scores[0] >= 1, `explosion wins the round, score=${snd.scores[0]} state=${snd.bomb.state}`)
+
+const hold = createMatch({ mode: 'snd', mapId: 'frost', fillBots: false })
+const planter = fighter('Planter')
+const saver = fighter('Saver')
+addHuman(hold, planter)
+addHuman(hold, saver)
+beginMatch(hold)
+const site = hold.map.sites[0]
+debugTeleport(hold, planter, site.x, 0, site.z)
+debugTeleport(hold, saver, site.x + 1.2, 0, site.z)
+planter.spawnLock = 0
+saver.spawnLock = 0
+saver.alive = true
+for (let i = 0; i < 16 && hold.bomb.state !== 'planted'; i++) {
+  planter.queue.push(aimInput(0, 0, { fire: 0, fireDown: 0, use: 1, ads: 0 }))
+  updateMatch(hold, 1 / 30)
+}
+assert(hold.bomb.state === 'planted', `setup plant state=${hold.bomb.state}`)
+for (let i = 0; i < 20; i++) {
+  saver.queue.push(aimInput(Math.PI, 0, { fire: 0, fireDown: 0, use: 1, ads: 0 }))
+  updateMatch(hold, 1 / 30)
+}
+assert(hold.bomb.state === 'defused' && hold.scores[1] >= 1, `defuse wins, state=${hold.bomb.state} score=${hold.scores[1]}`)
+
+const locked = createMatch({ mode: 'snd', mapId: 'frost', fillBots: false })
+const pawn = fighter('Pawn')
+const shooter = fighter('Shooter', 'mk4')
+const anchor = fighter('Anchor')
+addHuman(locked, pawn)
+addHuman(locked, shooter)
+addHuman(locked, anchor)
+beginMatch(locked)
+debugTeleport(locked, shooter, 0, 0, 0)
+debugTeleport(locked, pawn, 0, 0, 4)
+debugTeleport(locked, anchor, 20, 0, 20)
+shooter.spawnLock = 0
+pawn.spawnLock = 0
+anchor.spawnLock = 0
+shooter.team = 0
+pawn.team = 1
+anchor.team = 1
+anchor.alive = true
+for (let i = 0; i < 50 && pawn.alive; i++) {
+  shooter.queue.push(aimInput(Math.PI, 0))
+  updateMatch(locked, 1 / 30)
+}
+assert(!pawn.alive, 'snd target can die')
+for (let i = 0; i < 140; i++) updateMatch(locked, 1 / 30)
+assert(!pawn.alive, 'search and destroy does not respawn inside the round')
+
+const hp = createMatch({ mode: 'hp', mapId: 'depot', fillBots: false })
+const holder = fighter('Holder')
+addHuman(hp, holder)
+beginMatch(hp)
+const zone = hp.map.hardpoints[0]
+debugTeleport(hp, holder, zone.x, zone.y || 0, zone.z)
+holder.spawnLock = 0
+holder.team = 0
+for (let i = 0; i < 60; i++) updateMatch(hp, 1 / 30)
+assert(hp.scores[0] > 2, `hardpoint scores while held, score=${hp.scores[0].toFixed(1)}`)
+const rival = fighter('Rival')
+addHuman(hp, rival)
+rival.team = 1
+debugTeleport(hp, rival, zone.x + 0.4, zone.y || 0, zone.z)
+rival.spawnLock = 0
+rival.alive = true
+const frozen = hp.scores[0]
+for (let i = 0; i < 30; i++) updateMatch(hp, 1 / 30)
+assert(Math.abs(hp.scores[0] - frozen) < 0.05, `contested hardpoint pauses, before=${frozen.toFixed(2)} after=${hp.scores[0].toFixed(2)}`)
+
+const rock = createMatch({ mode: 'ffa', mapId: 'depot', fillBots: false })
+const gunner = fighter('Gunner', 'pike')
+const mark2 = fighter('Marked')
+addHuman(rock, gunner)
+addHuman(rock, mark2)
+beginMatch(rock)
+debugTeleport(rock, gunner, 0, 0, 0)
+debugTeleport(rock, mark2, 0, 0, 6)
+gunner.spawnLock = 0
+mark2.spawnLock = 0
+gunner.yaw = Math.PI
+gunner.queue.push(aimInput(Math.PI, 0, { ads: 0 }))
+for (let i = 0; i < 40; i++) updateMatch(rock, 1 / 30)
+assert(mark2.hp < 100 || !mark2.alive, `launcher rocket damages, hp=${mark2.hp}`)
+
+const squad = createMatch({ mode: 'snd', mapId: 'harbor', fillBots: true })
+const human = fighter('Human')
+addHuman(squad, human)
+beginMatch(squad)
+for (let i = 0; i < 90; i++) updateMatch(squad, 1 / 30)
+assert(squad.players.some((p) => p.bot && p.team !== squad.attackers), 'snd bots fill both sides')
+assert(squad.bomb, 'bots keep a bomb in play')
+
 if (failed) {
   console.error(`${failed} failed`)
   process.exit(1)

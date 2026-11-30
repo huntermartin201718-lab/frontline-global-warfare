@@ -51,26 +51,45 @@ assert(blocked && blocked.t > 0, 'ray hits wall')
 const look = lookVector(0, 0)
 assert(Math.abs(look.z + 1) < 1e-6 && Math.abs(look.x) < 1e-6, 'yaw 0 looks down -Z')
 
+function feet(point) {
+  return (point.y || 0) + 0.05
+}
+
 for (const id of MAP_IDS) {
   const map = cloneMap(id)
   for (const team of map.spawns) {
     assert(team.length >= 4, `${id} has spawns`)
     for (const s of team) {
-      const hit = firstSolid(s.x, 0.05, s.z, HEIGHT, map.solids)
-      assert(!hit, `${id} spawn ${s.x},${s.z} is clear`)
+      const hit = firstSolid(s.x, feet(s), s.z, HEIGHT, map.solids)
+      assert(!hit, `${id} spawn ${s.x},${s.z} blocked by ${hit && hit.id}`)
     }
   }
   for (const w of map.waypoints) {
-    const hit = firstSolid(w.x, 0.05, w.z, HEIGHT, map.solids)
-    assert(!hit, `${id} waypoint ${w.x},${w.z} is clear`)
+    const hit = firstSolid(w.x, feet(w), w.z, HEIGHT, map.solids)
+    assert(!hit, `${id} waypoint ${w.x},${w.z} y=${w.y || 0} blocked by ${hit && hit.id}`)
   }
   for (const o of map.objectives) {
-    const hit = firstSolid(o.x, 0.05, o.z, HEIGHT, map.solids)
-    assert(!hit, `${id} objective ${o.id} is clear`)
+    const hit = firstSolid(o.x, feet(o), o.z, HEIGHT, map.solids)
+    assert(!hit, `${id} objective ${o.id} blocked by ${hit && hit.id}`)
+  }
+  assert(map.sites.length >= 2, `${id} has bomb sites`)
+  assert(map.hardpoints.length >= 3, `${id} has hardpoints`)
+  for (const o of [...map.sites, ...map.hardpoints]) {
+    const hit = firstSolid(o.x, feet(o), o.z, HEIGHT, map.solids)
+    assert(!hit, `${id} ${o.id} blocked by ${hit && hit.id}`)
   }
   assert(map.solids.some((s) => s.kind === 'crate'), `${id} has crates`)
   assert(map.solids.some((s) => s.explosive), `${id} has barrels`)
 }
+
+const slider = body(0, 0)
+slider.vx = 7
+slider.vz = 0
+stepBody(slider, { slide: 1, yaw: -Math.PI / 2, pitch: 0, moveYaw: -Math.PI / 2, sprint: 1 }, [], null, 1 / 30)
+assert(slider.crouch && slider.slide > 0, `slide starts, slide=${slider.slide}`)
+const before = slider.x
+stepBody(slider, { yaw: -Math.PI / 2, pitch: 0, moveYaw: -Math.PI / 2 }, [], null, 1 / 30)
+assert(slider.x - before > 0.2, `slide carries speed, dx=${(slider.x - before).toFixed(2)}`)
 
 if (failed) {
   console.error(`${failed} failed`)

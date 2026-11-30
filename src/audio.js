@@ -53,6 +53,9 @@ export function createAudio() {
     longshot: [520, 0.28, 0.7, 70],
     breacher: [700, 0.2, 0.8, 90],
     sidearm: [1100, 0.09, 0.4, 180],
+    saw: [980, 0.09, 0.5, 120],
+    kestrel: [760, 0.16, 0.55, 110],
+    pike: [240, 0.22, 0.7, 70],
     frag: [180, 0.45, 0.9, 50],
   }
 
@@ -67,7 +70,8 @@ export function createAudio() {
     dry() { thunk(140, 0.05, 0.12) },
     reload() { envNoise(0.08, 2200, 4, 0.15); thunk(420, 0.06, 0.08) },
     explode() { envNoise(0.55, 140, 0.4, 0.95); thunk(55, 0.6, 0.7) },
-    hit(kill) { thunk(kill ? 880 : 1400, kill ? 0.12 : 0.05, kill ? 0.22 : 0.12) },
+    hit(kill) { thunk(kill ? 220 : 1480, kill ? 0.14 : 0.045, kill ? 0.28 : 0.14) },
+    medal() { thunk(520, 0.08, 0.1); thunk(780, 0.12, 0.08) },
     hurt() { envNoise(0.18, 240, 0.6, 0.35) },
     ui() { thunk(660, 0.04, 0.06) },
     capture() { thunk(520, 0.12, 0.12); thunk(780, 0.16, 0.08) },

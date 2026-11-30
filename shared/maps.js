@@ -31,6 +31,54 @@ const THEMES = {
     groundColor: 0xc4a36a,
     exposure: 1.18,
   },
+  frost: {
+    fog: 0xd7e6f0,
+    fogNear: 18,
+    fogFar: 76,
+    zenith: 0x8eafc4,
+    horizon: 0xf7fbfe,
+    sun: 0xf4f7ff,
+    sunPos: [-16, 40, -8],
+    sunIntensity: 2.55,
+    hemiSky: 0xd7e9f6,
+    hemiGround: 0x8aa0ae,
+    hemiIntensity: 1.12,
+    ground: 'snow',
+    groundColor: 0xe7eef3,
+    exposure: 1.04,
+  },
+  highline: {
+    fog: 0x8d7984,
+    fogNear: 22,
+    fogFar: 86,
+    zenith: 0x241c34,
+    horizon: 0xe8a08a,
+    sun: 0xffc2a2,
+    sunPos: [22, 28, -14],
+    sunIntensity: 2.75,
+    hemiSky: 0xf0b8a0,
+    hemiGround: 0x3a3344,
+    hemiIntensity: 0.95,
+    ground: 'asphalt',
+    groundColor: 0x3a3e42,
+    exposure: 1.06,
+  },
+  pier: {
+    fog: 0x87948e,
+    fogNear: 16,
+    fogFar: 78,
+    zenith: 0x1e2c28,
+    horizon: 0xc5d2cb,
+    sun: 0xe6e2cc,
+    sunPos: [6, 46, 18],
+    sunIntensity: 2.45,
+    hemiSky: 0xc5d0ca,
+    hemiGround: 0x463f34,
+    hemiIntensity: 1,
+    ground: 'pier',
+    groundColor: 0x455048,
+    exposure: 1.02,
+  },
 }
 
 function Builder(id, name, subtitle, bounds, theme) {
@@ -43,6 +91,8 @@ function Builder(id, name, subtitle, bounds, theme) {
   this.spawns = [[], []]
   this.waypoints = []
   this.objectives = []
+  this.sites = []
+  this.hardpoints = []
   this.dressing = []
   this.n = 1
 }
@@ -121,6 +171,10 @@ Builder.prototype.barrier = function barrier(x, z, alongX, len = 2.3) {
 Builder.prototype.bags = function bags(x, z, alongX, len = 2.1) {
   if (alongX) this.box(x - len / 2, 0, z - 0.42, x + len / 2, 0.72, z + 0.42, 'sandbag')
   else this.box(x - 0.42, 0, z - len / 2, x + 0.42, 0.72, z + len / 2, 'sandbag')
+}
+
+Builder.prototype.point = function point(list, id, x, z, y = 0, r = 4) {
+  list.push({ id, x, y, z, r })
 }
 
 function harbor() {
@@ -318,7 +372,243 @@ function depot() {
   return finish(b)
 }
 
+function frost() {
+  const b = new Builder(
+    'frost',
+    'Frostline Outpost',
+    'A snow camp under a flat white sky. Two sites, a shack, and open berms.',
+    { minX: -32, maxX: 32, minZ: -34, maxZ: 34 },
+    THEMES.frost,
+  )
+  const oh = 2.8
+  b.wallX(-32, -30, 30, 0.8, oh, 'ice', { x: 0, w: 5 })
+  b.wallX(32, -30, 30, 0.8, oh, 'ice', { x: 0, w: 5 })
+  b.wallZ(-30, -32, 32, 0.8, oh, 'ice')
+  b.wallZ(30, -32, 32, 0.8, oh, 'ice')
+
+  const sh = 2.15
+  b.wallX(-6, -7, 7, 0.4, sh, 'concrete')
+  b.wallX(6, -7, 7, 0.4, sh, 'concrete', { x: 0, w: 2.2 })
+  b.wallZ(-7, -6, 6, 0.4, sh, 'concrete', { z: 0, w: 2.2 })
+  b.wallZ(7, -6, 6, 0.4, sh, 'concrete')
+
+  b.bags(-20, -18, true, 3.2)
+  b.bags(20, -18, true, 3.2)
+  b.bags(-20, 18, true, 3.2)
+  b.bags(20, 18, true, 3.2)
+  b.barrier(-14, -8, false, 2.4)
+  b.barrier(14, 8, false, 2.4)
+  b.barrier(0, -16, true, 2.6)
+  b.barrier(0, 16, true, 2.6)
+  b.box(-4, 0, -22, 4, 1.15, -19.2, 'concrete')
+
+  b.crate(-16, -12)
+  b.crate(-15.1, -11.2, 0.7)
+  b.crate(16, 12)
+  b.crate(15.2, 12.8, 0.68)
+  b.crate(-2, 10)
+  b.crate(2.2, -10, 0.72)
+  b.barrel(-26, 8)
+  b.barrel(-25, 9)
+  b.barrel(26, -8)
+  b.barrel(25.1, -7)
+  b.barrel(0, 22)
+  b.barrel(1.2, -22)
+
+  const north = [[-16, -26], [-6, -27], [6, -26.5], [16, -26]]
+  const south = [[-16, 26], [-6, 27], [6, 26.5], [16, 26]]
+  for (const [x, z] of north) b.spawns[0].push({ x, z, yaw: Math.PI })
+  for (const [x, z] of south) b.spawns[1].push({ x, z, yaw: 0 })
+
+  b.objectives.push({ id: 'A', x: -18, z: 0 })
+  b.objectives.push({ id: 'B', x: 0, z: 12 })
+  b.objectives.push({ id: 'C', x: 18, z: 0 })
+  b.point(b.sites, 'A', -18, -10, 0, 3.4)
+  b.point(b.sites, 'B', 18, 10, 0, 3.4)
+  b.point(b.hardpoints, 'H1', 0, -18, 0, 5.2)
+  b.point(b.hardpoints, 'H2', -18, 0, 0, 5.2)
+  b.point(b.hardpoints, 'H3', 0, 18, 0, 5.2)
+  b.point(b.hardpoints, 'H4', 18, 4, 0, 5)
+
+  const wps = [
+    [-20, -26], [0, -26], [20, -26],
+    [-24, -12], [-24, 0], [-24, 12],
+    [24, -12], [24, 0], [24, 12],
+    [-18, -10], [-18, 0], [18, 10], [18, 0],
+    [0, -18], [0, 12], [0, 18],
+    [-16, 26], [0, 26], [16, 26],
+  ]
+  for (const [x, z] of wps) b.waypoints.push({ x, z })
+
+  b.dressing.push(
+    { type: 'pine', x: -26, z: -28, s: 1.1 },
+    { type: 'pine', x: 26, z: -24, s: 0.9 },
+    { type: 'pine', x: -27, z: 24, s: 1.05 },
+    { type: 'pine', x: 25, z: 28, s: 0.85 },
+    { type: 'pine', x: 8, z: -30, s: 0.7 },
+    { type: 'drift', x: -10, z: 20, s: 1.3 },
+    { type: 'drift', x: 12, z: -14, s: 1 },
+    { type: 'drift', x: -6, z: -20, s: 0.8 },
+  )
+  return finish(b)
+}
+
+function highline() {
+  const b = new Builder(
+    'highline',
+    'Highline',
+    'A dusk street with two walkable roofs and a killing lane between them.',
+    { minX: -32, maxX: 32, minZ: -36, maxZ: 36 },
+    THEMES.highline,
+  )
+  b.box(-22, 0, -14, -9, 2.9, 14, 'facade')
+  b.box(9, 0, -14, 22, 2.9, 14, 'facade')
+  b.box(-30, 0, -30, -24, 6.5, -16, 'facade')
+  b.box(24, 0, 16, 31, 8, 32, 'facade')
+  b.stairs(-4.5, -2, '-x', 9, 3.2)
+  b.stairs(4.5, 6, '+x', 9, 3.2)
+
+  b.box(-2.2, 0, -6, 2.2, 1.35, -2.2, 'metal')
+  b.barrier(0, 8, true, 3)
+  b.barrier(-6, 20, false, 2.2)
+  b.barrier(6, -20, false, 2.2)
+  b.bags(-4, -24, true, 2.6)
+  b.bags(4, 24, true, 2.6)
+
+  b.crate(-6, -16)
+  b.crate(6.2, 16, 0.7)
+  b.crate(0.4, 2)
+  b.crate(-1, 3, 0.66)
+  b.crate(-5, 4, 0.7)
+  b.crate(5, -4, 0.72)
+  b.barrel(3, -8)
+  b.barrel(4.1, -7.2)
+  b.barrel(-3.2, 12)
+  b.barrel(8, -24)
+
+  const north = [[-14, -28], [-4, -30], [5, -29], [14, -28]]
+  const south = [[-14, 28], [-4, 30], [5, 29], [14, 28]]
+  for (const [x, z] of north) b.spawns[0].push({ x, z, yaw: Math.PI })
+  for (const [x, z] of south) b.spawns[1].push({ x, z, yaw: 0 })
+
+  b.objectives.push({ id: 'A', x: 0, z: -12 })
+  b.objectives.push({ id: 'B', x: -15, y: 2.9, z: -2 })
+  b.objectives.push({ id: 'C', x: 15, y: 2.9, z: 6 })
+  b.point(b.sites, 'A', 0, 14, 0, 3.4)
+  b.point(b.sites, 'B', 15, 6, 2.9, 3.3)
+  b.point(b.hardpoints, 'H1', 0, 0, 0, 5)
+  b.point(b.hardpoints, 'H2', -15, -2, 2.9, 4.6)
+  b.point(b.hardpoints, 'H3', 15, 6, 2.9, 4.6)
+  b.point(b.hardpoints, 'H4', 0, -20, 0, 5)
+
+  const roof = 2.9
+  const wps = [
+    [-16, -28], [0, -28], [16, -28],
+    [0, -20], [0, -12], [0, 0], [0, 14], [0, 22],
+    [-4, -2], [-12, -2, roof], [-15, 0, roof], [-15, 8, roof],
+    [4, 6], [12, 6, roof], [15, 4, roof], [15, -6, roof],
+    [-14, 28], [0, 28], [14, 28],
+    [-26, 0], [26, 0],
+  ]
+  for (const row of wps) b.waypoints.push({ x: row[0], z: row[1], y: row[2] || 0 })
+
+  b.dressing.push(
+    { type: 'road', x: 0, z: 0, w: 12, d: 68 },
+    { type: 'stripe', x: 0, z: 0, w: 0.16, d: 58 },
+    { type: 'lamp', x: -6, z: -18 },
+    { type: 'lamp', x: 6, z: -6 },
+    { type: 'lamp', x: -6, z: 10 },
+    { type: 'lamp', x: 6, z: 22 },
+    { type: 'awning', x: -15, z: 6, w: 3.2, d: 2.2 },
+  )
+  return finish(b)
+}
+
+function pier() {
+  const b = new Builder(
+    'pier',
+    'Blackwater Port',
+    'Container lanes and a warehouse on a working dock.',
+    { minX: -34, maxX: 34, minZ: -36, maxZ: 36 },
+    THEMES.pier,
+  )
+  const wh = 3.1
+  b.wallX(-20, -28, -6, 0.5, wh, 'concrete', { x: -16, w: 3 })
+  b.wallX(-6, -28, -6, 0.5, wh, 'concrete')
+  b.wallZ(-28, -20, -6, 0.5, wh, 'concrete')
+  b.wallZ(-6, -20, -6, 0.5, wh, 'concrete', { z: -13, w: 2.6 })
+  b.box(-27.6, 2.7, -19.6, -6.4, 2.95, -6.4, 'concrete')
+
+  b.box(-4, 0, -8, 2, 2.45, 4, 'container')
+  b.box(4, 0, -2, 10, 2.45, 6, 'container')
+  b.box(12, 0, -16, 20, 2.45, -8, 'rust')
+  b.box(14, 0, 8, 22, 2.45, 16, 'container')
+  b.box(-16, 0, 8, -8, 2.45, 18, 'rust')
+  b.box(-22, 0, 6, -16,2, 2.45, 14, 'container')
+  b.box(6, 2.45, -1, 10, 4.7, 5, 'container')
+
+  b.barrier(-10, -28, true, 3)
+  b.barrier(8, -28, true, 3)
+  b.barrier(-10, 28, true, 3)
+  b.barrier(10, 28, true, 3)
+  b.bags(0, 20, false, 2.4)
+  b.bags(-24, 0, false, 2.6)
+
+  b.crate(-12, -2)
+  b.crate(0.5, 10)
+  b.crate(8, 20, 0.7)
+  b.crate(-20, 20)
+  b.crate(26, -4, 0.74)
+  b.barrel(2, -14)
+  b.barrel(3.2, -13.2)
+  b.barrel(-2, 2)
+  b.barrel(24, 22)
+  b.barrel(-26, 22)
+
+  const north = [[-18, -30], [-8, -31], [6, -30], [18, -29]]
+  const south = [[-18, 30], [-8, 31], [8, 30], [20, 29]]
+  for (const [x, z] of north) b.spawns[0].push({ x, z, yaw: Math.PI })
+  for (const [x, z] of south) b.spawns[1].push({ x, z, yaw: 0 })
+
+  b.objectives.push({ id: 'A', x: -16, z: -13 })
+  b.objectives.push({ id: 'B', x: 0, z: -16 })
+  b.objectives.push({ id: 'C', x: 6, z: 22 })
+  b.point(b.sites, 'A', -16, -13, 0, 3.3)
+  b.point(b.sites, 'B', 26, 4, 0, 3.4)
+  b.point(b.hardpoints, 'H1', 0, -16,5, 0, 5)
+  b.point(b.hardpoints, 'H2', -24, 22, 0, 5)
+  b.point(b.hardpoints, 'H3', 8, 22, 0, 5)
+  b.point(b.hardpoints, 'H4', 28, -20, 0, 4.8)
+
+  const wps = [
+    [-18, -30], [0, -30], [16, -30],
+    [-30, -16], [-30, 4], [-30, 22],
+    [30, -20], [30, 0], [30, 20],
+    [-16, -13], [0, -16], [26, 4],
+    [-24, 22], [8, 22], [0, 8],
+    [-12, 30], [10, 30],
+    [-16, 2], [18, -4],
+  ]
+  for (const [x, z] of wps) b.waypoints.push({ x, z })
+
+  b.dressing.push(
+    { type: 'water', x: 0, z: 40, w: 80, d: 16 },
+    { type: 'lamp', x: -12, z: -24 },
+    { type: 'lamp', x: 12, z: 24 },
+    { type: 'lamp', x: 28, z: -8 },
+    { type: 'crane', x: -2, z: 0 },
+  )
+  return finish(b)
+}
+
 function finish(b) {
+  const objectives = b.objectives.map((o) => ({ y: 0, r: 4.2, ...o }))
+  const sites = b.sites.length
+    ? b.sites
+    : objectives.filter((o) => o.id === 'A' || o.id === 'B').map((o) => ({ id: o.id, x: o.x, y: o.y || 0, z: o.z, r: 3.4 }))
+  const hardpoints = b.hardpoints.length
+    ? b.hardpoints
+    : objectives.map((o) => ({ id: o.id, x: o.x, y: o.y || 0, z: o.z, r: 5.2 }))
   return {
     id: b.id,
     name: b.name,
@@ -328,14 +618,22 @@ function finish(b) {
     solids: b.solids,
     spawns: b.spawns,
     waypoints: b.waypoints,
-    objectives: b.objectives,
+    objectives,
+    sites,
+    hardpoints,
     dressing: b.dressing,
   }
 }
 
-const BUILT = { harbor: harbor(), depot: depot() }
+const BUILT = {
+  harbor: harbor(),
+  depot: depot(),
+  frost: frost(),
+  highline: highline(),
+  pier: pier(),
+}
 
-export const MAP_IDS = ['harbor', 'depot']
+export const MAP_IDS = ['harbor', 'depot', 'frost', 'highline', 'pier']
 
 export function getMap(id) {
   return BUILT[id] || BUILT.harbor
@@ -351,6 +649,8 @@ export function cloneMap(id) {
     spawns: m.spawns.map((team) => team.map((s) => ({ ...s }))),
     waypoints: m.waypoints.map((w) => ({ ...w })),
     objectives: m.objectives.map((o) => ({ ...o, progress: 0, owner: null })),
+    sites: (m.sites || []).map((s) => ({ ...s })),
+    hardpoints: (m.hardpoints || []).map((s) => ({ ...s })),
     dressing: m.dressing.map((d) => ({ ...d })),
   }
 }

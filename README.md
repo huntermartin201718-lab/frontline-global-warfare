@@ -2,7 +2,9 @@
 
 A playable military FPS in the browser. Desktop uses mouse and keyboard. Meta Quest uses an immersive WebXR session with controller aiming and shooting. One Node process runs the client and an authoritative match server.
 
-This is a vertical slice, not the full live-service game. Team Deathmatch, Free-for-All, and Domination work today, with bots so a single player can start immediately.
+This is a vertical slice, not the full live-service game. Team Deathmatch, Free-for-All, Domination, Search & Destroy, and Hardpoint work today, with bots so a single player can start immediately. Phone, desktop, and Quest players share one match.
+
+The live service is [https://frontline-global-warfare.onrender.com/](https://frontline-global-warfare.onrender.com/).
 
 ## Play locally
 
@@ -25,7 +27,7 @@ npm start
 
 ### Two players
 
-1. Enter a callsign and choose **Team Deathmatch** (or Free-for-All / Domination) in two browser tabs.
+1. Enter a callsign and choose a mode (Team Deathmatch, Free-for-All, Domination, Search & Destroy, or Hardpoint) in two browser tabs.
 2. The public queue holds for about 8 seconds, then fills empty slots with bots and starts.
 3. A second human can still join a live public match; they replace a bot.
 
@@ -42,8 +44,13 @@ npm start
 | Fire / aim | Left click / right click |
 | Reload / grenade | R / G |
 | Weapons | 1 primary, 2 pistol |
-| Sprint / crouch / jump | Shift / Ctrl / Space |
+| Sprint / crouch / jump | Shift / Ctrl or C / Space |
+| Slide | Ctrl or C while sprinting |
+| Plant or defuse | Hold F inside the site |
 | Scoreboard / pause / mute | Tab / Esc / M |
+| Push-to-talk | Hold V |
+
+On a phone the same inputs are on screen: a left joystick, drag-to-look on the right, and FIRE, ADS, JUMP, CROUCH, RELOAD, FRAG, USE, and MIC. Touch is detected automatically (`?touch=1` forces it). Rotate to landscape. **Full** requests fullscreen where the browser allows it. iOS Safari does not fullscreen a page; Add to Home Screen, or play inside the browser chrome. Phones default to Low quality (no shadows, lower pixel ratio) unless you pick Med or High.
 
 ### Quest and the desktop VR emulator
 
@@ -59,6 +66,8 @@ Quest controller mapping follows the `xr-standard` layout Meta documents for Tou
 | Reload / swap | A / B |
 | Jump / grenade | X / Y |
 | Crouch | Left grip |
+| Plant / defuse | Left trigger |
+| Push-to-talk | Right stick click |
 
 Turn mode is smooth or 30° snap, from the main menu. On session start the game requests 72 fps when `XRSession.supportedFrameRates` includes it, and enables fixed foveation when the runtime allows it. Meta’s current frame-rate note: Quest Browser defaults to 90 fps on Quest 2 and 72 fps on other Quest headsets. 72 is the budget this slice aims at.
 
@@ -66,9 +75,11 @@ No Quest was attached in the environment used to build this slice. VR was checke
 
 ## What’s in this slice
 
-- **Modes.** Team Deathmatch (first to 40), Free-for-All (first to 20), Domination (A/B/C, first to 200). Scoreboard, kill feed, 3.4s respawn, match timer, end screen with XP.
-- **Maps.** Harbor District (dusk city block, roof, alleys) and Sunken Depot (walled yard, tower, explosive barrels). Crates break. Barrels chain-explode.
-- **Weapons.** MK4 Carbine, Viper-9 SMG, Longshot M, Breacher 12, PK-45 pistol. Each has its own damage, RPM, magazine, reload, hip/ADS spread, bloom, and recoil. Frag grenades. Six operator colors.
+- **Modes.** Team Deathmatch (first to 40), Free-for-All (first to 20), Domination (A/B/C, first to 200), Search & Destroy (first to 4 rounds, plant A or B, no respawns, sides switch after round 3), Hardpoint (rotating zone, 2 points a second while held alone, first to 150). Scoreboard, kill feed, 3.4s respawn outside Search & Destroy, match timer, end screen with a play-of-the-game card and the top three highlighted.
+- **Maps.** Harbor District, Sunken Depot, Frostline Outpost (snow), Highline (street and two roofs), Blackwater Port (containers and a warehouse). Every map has cover, destructible crates, explosive barrels, and points for every mode. Geometry stays boxes and low-poly dressing so Quest and phones can draw it.
+- **Weapons.** MK4 Carbine, Viper-9 SMG, Longshot M, Breacher 12, Saw-60 LMG, Kestrel DMR, Pike-4 launcher, PK-45 pistol. The launcher is a server rocket with splash. Frag grenades. Six operator colors.
+- **Feel.** Sprint accelerates, crouch-while-sprinting slides, hit markers show damage (gold on a headshot), and medals call out first blood, multi-kills, UAV, and mortar. A 3-kill streak reveals enemies on the minimap for 12 seconds. A 5-kill and 7-kill streak calls mortars along your look direction. Minimap enemies are hidden past 18 meters unless that UAV is up. Teammates always show.
+- **Voice.** WebRTC mesh. The game WebSocket only carries signaling. Desktop holds **V**. Phones hold **MIC**. In VR, click the right stick (grant the microphone on the 2D page before Enter VR; Quest Browser may not show the permission prompt inside the immersive session). Team modes default to team voice. Proximity falls off over 22 meters. Settings has Team, Proximity, and Muted, and each human on the roster can be muted. Google STUN is `stun.l.google.com:19302` and `stun1.l.google.com:19302`. There is no TURN server, so players behind strict NATs can fail to connect even though the match itself is fine. Bots do not speak.
 - **Netcode.** 30 Hz authoritative sim. Clients send inputs only. The server runs movement, hitscan, grenades, and objectives. Hits require a server-side ray from a clamped eye/controller origin, with fire rate and ammo enforced. Shared `stepBody` is what the client predicts; snapshots reconcile when error is large, and other soldiers interpolate.
 - **Bots.** Empty slots fill to 8. They path waypoints, chase, and shoot with delay and aim error.
 - **Progression.** Callsign profiles in `data/profiles.json` (XP, level, kills, wins). Levels are 500 XP apart. `#/leaderboard` reads `GET /api/leaderboard`.
@@ -90,11 +101,11 @@ The renderer is Three.js, not IWSDK. Meta’s WebXR first-steps tutorial builds 
 npm test
 ```
 
-`test/physics.test.js` checks movement, steps, hitscan, and that spawns, waypoints, and objectives are not inside walls. `test/match.test.js` checks rifle kills, a scoped sniper hit, grenades, and Domination scoring. `test/net.test.js` connects two WebSocket clients to one public match and one private lobby.
+`test/physics.test.js` checks movement, slides, hitscan, and that spawns, waypoints, objectives, bomb sites, and hardpoints are not inside walls. `test/match.test.js` checks rifle kills, a scoped sniper hit, grenades, Domination, Search & Destroy plant/explode/defuse, no mid-round respawn, Hardpoint scoring and contests, and the Pike-4 rocket. `test/net.test.js` connects two WebSocket clients to one public match and one private lobby.
 
 ## Deploy
 
-This environment had no Fly or Render credentials, so there is no public URL yet. Both hosts can run the container or the Node start command. Quest Browser will only enter VR on HTTPS (or `localhost`).
+The public Render service is [https://frontline-global-warfare.onrender.com/](https://frontline-global-warfare.onrender.com/). Quest Browser will only enter VR on HTTPS (or `localhost`). Voice needs that same HTTPS origin so `getUserMedia` is allowed.
 
 **Render.** Connect the GitHub repo as a Node Web Service. `render.yaml` matches the free tier: build `npm install && npm run build`, start `npm start`, health check `/api/health`. Render sets `PORT`. The free instance disk is ephemeral, so `data/profiles.json` (XP and the leaderboard) resets on every redeploy and whenever the instance restarts.
 
@@ -120,10 +131,10 @@ Profiles persist only on the machine’s disk (`data/profiles.json`). Mount a vo
 
 Toward the larger game, in roughly this order:
 
-1. More maps and weapons as data, not new sim code. The weapon and map modules are already the extension point.
-2. Search & Destroy, Hardpoint, and a larger Ground War layout. Domination is the template for objective modes.
+1. More maps and weapons stay data in `shared/maps.js` and `shared/weapons.js`. Frostline, Highline, Blackwater, the LMG, the DMR, and the launcher were added that way.
+2. Search & Destroy and Hardpoint are in. A larger Ground War layout is not.
 3. Ranked matchmaking. Public quick play is one shared queue per mode. A rating stored next to XP can sort that queue without changing the match sim.
-4. Voice. WebRTC (or a hosted SFU) beside the existing WebSocket. The socket stays authoritative for the sim; voice is a side channel.
+4. Voice is a WebRTC mesh signaled on the existing WebSocket. A TURN server or SFU is the next step for strict NATs and bigger lobbies.
 5. Stronger anti-cheat. Today the server rejects raw positions and enforces fire rate, ammo, and ray origin. Next is occlusion culling so clients are not sent enemies they cannot see, plus anomaly scores on aim snaps.
 6. Seasons, battle pass, and a real account system. The JSON profile is keyed by callsign and is intentionally easy to replace with a database.
 7. Battle Royale needs a shrinking zone, a much larger map, and inventory. It should be a new match type, not a fork of TDM.
@@ -157,3 +168,23 @@ Second browser in a live match:
 Enter VR through the Quest 3 emulator (stereo):
 
 ![VR emulator](docs/screenshots/04-vr-emulator.png)
+
+Search & Destroy on Frostline Outpost:
+
+![Search and Destroy](docs/screenshots/05-snd-frost.png)
+
+Hardpoint on Blackwater Port:
+
+![Hardpoint](docs/screenshots/06-hardpoint-pier.png)
+
+Highline at dusk:
+
+![Highline](docs/screenshots/07-highline.png)
+
+Phone controls in a landscape viewport:
+
+![Mobile controls](docs/screenshots/08-mobile.png)
+
+Team voice roster:
+
+![Voice chat](docs/screenshots/09-voice.png)

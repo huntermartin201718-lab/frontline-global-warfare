@@ -61,8 +61,12 @@ export function botInput(bot, match, dt) {
   let fire = 0
   let jump = 0
   let grenade = 0
+  let use = 0
+  let slide = 0
 
-  if (target) {
+  const goal = botGoal(bot, match)
+  const contest = target && targetDist < (goal?.use ? 12 : 48)
+  if (contest && target) {
     if (mem.targetId !== target.id) {
       mem.targetId = target.id
       mem.react = 0.26
@@ -73,17 +77,34 @@ export function botInput(bot, match, dt) {
     yaw = dampAngle(mem.aimYaw, desired.yaw + noise, 4.5 * dt)
     pitch = mem.aimPitch + (desired.pitch - mem.aimPitch) * Math.min(1, 8 * dt)
     const aligned = Math.abs(wrap(desired.yaw - yaw)) < (wpn.cls === 'Shotgun' ? 0.2 : 0.09)
-    const inRange = desired.dist < (wpn.cls === 'Sniper' ? wpn.range : Math.min(wpn.range, wpn.cls === 'Shotgun' ? 16 : 48))
+    let inRange = desired.dist < (wpn.cls === 'Sniper' ? wpn.range : Math.min(wpn.range, wpn.cls === 'Shotgun' ? 16 : 48))
+    if (wpn.cls === 'Launcher') inRange = desired.dist > 8 && desired.dist < 22
+    if (wpn.cls === 'Marksman') inRange = desired.dist < wpn.range && desired.dist > 6
     if (mem.react <= 0 && aligned && inRange) fire = 1
-    ads = desired.dist > 9 || wpn.cls === 'Sniper' ? 1 : 0
-    crouch = wpn.cls === 'Sniper' && desired.dist > 18 ? 1 : 0
+    ads = wpn.cls === 'Launcher' ? 0 : (desired.dist > 9 || wpn.cls === 'Sniper' || wpn.cls === 'Marksman' ? 1 : 0)
+    crouch = (wpn.cls === 'Sniper' || wpn.cls === 'Marksman') && desired.dist > 16 ? 1 : 0
     if (desired.dist > 14) f = 1
     if (desired.dist < 6 && wpn.cls !== 'Shotgun') b = 1
     if (mem.strafe > 0) r = 1
     else l = 1
-    if (bot.grenades > 0 && mem.grenadeT <= 0 && desired.dist < 9 && desired.dist > 3.5) {
+    if (bot.grenades > 0 && mem.grenadeT <= 0 && desired.dist < 9 && desired.dist > 3.5 && wpn.cls !== 'Launcher') {
       grenade = 1
       mem.grenadeT = 6
+    }
+    if (desired.dist < 7 && mem.strafeT < 0.2 && horizSpeed(bot) > 5) slide = 1
+  } else if (goal && (goal.use || !chase || chaseDist > 14)) {
+    mem.targetId = null
+    const desired = aimAt(bot.x, bot.y + eye, bot.z, goal.x, (goal.y || bot.y) + 1, goal.z)
+    yaw = dampAngle(mem.aimYaw, desired.yaw, 3.4 * dt)
+    pitch = dampAngle(mem.aimPitch, desired.pitch, 3 * dt)
+    const inside = desired.flat < Math.max(1.3, (goal.r || 3) * 0.72) && Math.abs(bot.y - (goal.y || 0)) < 2.2
+    if (inside && goal.use) {
+      use = 1
+      crouch = 1
+      f = 0
+    } else if (!inside) {
+      f = 1
+      sprint = desired.flat > 7 ? 1 : 0
     }
   } else if (chase && chaseDist < 28) {
     mem.targetId = null
@@ -125,11 +146,67 @@ export function botInput(bot, match, dt) {
     fire, fireDown: fire,
     reload: mag <= 0 ? 1 : 0,
     grenade,
+    use,
+    slide,
     slot: 0,
     ox: 0,
     oy: eye,
     oz: 0,
   }
+}
+
+function horizSpeed(bot) {
+  return Math.hypot(bot.vx, bot.vz)
+}
+
+function botGoal(bot, match) {
+  if (match.mode === 'dom') {
+    const objs = match.objectives || []
+    let best = null
+    let bestD = 1e9
+    for (const o of objs) {
+      if (o.owner === bot.team) continue
+      const d = Math.hypot(bot.x - o.x, bot.z - o.z)
+      if (d < bestD) { best = o; bestD = d }
+    }
+    const point = best || objs[bot.mem.seed % Math.max(1, objs.length)]
+    if (!point) return null
+    return { x: point.x, y: point.y || 0, z: point.z, r: 4, use: false }
+  }
+  if (match.mode === 'hp') {
+    const zones = match.map.hardpoints?.length ? match.map.hardpoints : match.objectives
+    if (!zones?.length) return null
+    const z = zones[match.hpIndex % zones.length]
+    return { x: z.x, y: z.y || 0, z: z.z, r: z.r || 5, use: false }
+  }
+  if (match.mode === 'snd' && match.roundPhase === 'live' && match.bomb) {
+    const atk = bot.team === match.attackers
+    const bomb = match.bomb
+    const sites = match.map.sites?.length ? match.map.sites : match.objectives
+    if (atk) {
+      if (bomb.state === 'planted') return null
+      if (bomb.carrier === bot.id) {
+        let best = sites[0]
+        let d = 1e9
+        for (const s of sites) {
+          const dd = Math.hypot(bot.x - s.x, bot.z - s.z)
+          if (dd < d) { best = s; d = dd }
+        }
+        if (!best) return null
+        return { x: best.x, y: best.y || 0, z: best.z, r: best.r || 3.4, use: true }
+      }
+      if (bomb.state === 'dropped') return { x: bomb.x, y: bomb.y || 0, z: bomb.z, r: 1.3, use: false }
+      return null
+    }
+    if (bomb.state === 'planted') {
+      const s = sites.find((site) => site.id === bomb.site) || { x: bomb.x, y: bomb.y || 0, z: bomb.z, r: 3.2 }
+      return { x: s.x, y: s.y || 0, z: s.z, r: s.r || 3.2, use: true }
+    }
+    const hold = sites[bot.mem.seed % Math.max(1, sites.length)]
+    if (!hold) return null
+    return { x: hold.x, y: hold.y || 0, z: hold.z, r: 2.2, use: false }
+  }
+  return null
 }
 
 function wrap(d) {

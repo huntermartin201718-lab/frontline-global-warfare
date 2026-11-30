@@ -27,6 +27,23 @@ export const MODES = {
     time: 240,
     teams: true,
   },
+  snd: {
+    id: 'snd',
+    name: 'Search & Destroy',
+    blurb: 'Plant at A or B. First to 4 rounds. No respawns.',
+    limit: 4,
+    time: 80,
+    teams: true,
+    rounds: true,
+  },
+  hp: {
+    id: 'hp',
+    name: 'Hardpoint',
+    blurb: 'Hold the rotating zone. First to 150.',
+    limit: 150,
+    time: 240,
+    teams: true,
+  },
 }
 
 export const TEAMS = [

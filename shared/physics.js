@@ -4,7 +4,7 @@ export const CROUCH_H = 1.12
 export const EYE = 1.6
 export const EYE_CROUCH = 1.0
 export const WALK = 4.85
-export const SPRINT = 7.15
+export const SPRINT = 7.55
 export const CROUCH_SPEED = 2.45
 export const ADS_SPEED = 2.85
 export const JUMP = 7.35
@@ -164,12 +164,27 @@ export function stepBody(body, input, solids, bounds, dt) {
 
   let speed = WALK
   if (body.crouch) speed = CROUCH_SPEED
-  else if (input.sprint && !input.ads) speed = SPRINT
+  else if (input.sprint && !input.ads && !(body.slide > 0)) speed = SPRINT
   else if (input.ads) speed = ADS_SPEED
+  speed *= body.speedMul || 1
 
-  if (body.grounded) {
-    body.vx = ix * speed
-    body.vz = iz * speed
+  const horiz = Math.hypot(body.vx, body.vz)
+  if (input.slide && body.grounded && horiz > 5.4) {
+    body.slide = 0.58
+    body.slideX = body.vx / horiz
+    body.slideZ = body.vz / horiz
+    body.crouch = true
+  }
+  if (body.slide > 0) {
+    body.slide -= dt
+    body.crouch = true
+    const boost = SPRINT * (1.02 + Math.max(0, body.slide) * 1.15) * (body.speedMul || 1)
+    body.vx = body.slideX * boost
+    body.vz = body.slideZ * boost
+  } else if (body.grounded) {
+    const k = Math.min(1, 16 * dt)
+    body.vx += (ix * speed - body.vx) * k
+    body.vz += (iz * speed - body.vz) * k
   } else {
     body.vx += ix * 14 * dt
     body.vz += iz * 14 * dt
