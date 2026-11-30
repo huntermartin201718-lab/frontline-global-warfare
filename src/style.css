@@ -220,7 +220,8 @@ tr.me td, tr.top td { color: var(--gold); }
   position: absolute; left: 46px; top: 46px; width: 36px; height: 36px; border-radius: 50%;
   background: var(--gold);
 }
-#look { position: absolute; top: 72px; right: 0; bottom: 188px; left: 46%; }
+#look { position: absolute; top: 0; right: 0; bottom: 0; left: 42%; z-index: 1; }
+#touch-buttons, #full { z-index: 3; }
 #touch-buttons {
   position: absolute; right: 12px; bottom: 14px;
   display: grid; grid-template-columns: repeat(3, 68px); gap: 8px;

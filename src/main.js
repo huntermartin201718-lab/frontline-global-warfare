@@ -14,6 +14,7 @@ const state = {
   primary: load('fl-primary', 'mk4'),
   quality: load('fl-quality', window.matchMedia?.('(pointer: coarse)')?.matches ? 'low' : 'medium'),
   sens: Number(load('fl-sens', '100')),
+  invert: load('fl-invert', '0') === '1',
   turn: load('fl-turn', 'smooth'),
   muted: load('fl-mute', '0') === '1',
   mode: 'tdm',
@@ -295,6 +296,11 @@ function buildPickers() {
   }).join('')
   document.querySelector(`#quality [data-q="${state.quality}"]`)?.classList.add('on')
   $('sens').value = state.sens
+  $('invert').checked = state.invert
+  const pauseSens = $('pause-sens')
+  const pauseInvert = $('pause-invert')
+  if (pauseSens) pauseSens.value = state.sens
+  if (pauseInvert) pauseInvert.checked = state.invert
   $('turn').value = state.turn
   const voiceSelect = $('voice-mode')
   if (voiceSelect) {
@@ -386,11 +392,24 @@ function bootUi() {
     game.setQuality(q)
     document.querySelectorAll('#quality button').forEach((b) => b.classList.toggle('on', b.dataset.q === q))
   })
-  $('sens').addEventListener('input', () => {
-    state.sens = Number($('sens').value)
+  const applySens = (value) => {
+    state.sens = Number(value)
     save('fl-sens', String(state.sens))
     game.setSens(0.0009 + (state.sens / 100) * 0.0022)
-  })
+    if ($('sens')) $('sens').value = state.sens
+    if ($('pause-sens')) $('pause-sens').value = state.sens
+  }
+  const applyInvert = (value) => {
+    state.invert = !!value
+    save('fl-invert', state.invert ? '1' : '0')
+    game.setInvert(state.invert)
+    if ($('invert')) $('invert').checked = state.invert
+    if ($('pause-invert')) $('pause-invert').checked = state.invert
+  }
+  $('sens').addEventListener('input', () => applySens($('sens').value))
+  $('pause-sens')?.addEventListener('input', () => applySens($('pause-sens').value))
+  $('invert')?.addEventListener('change', () => applyInvert($('invert').checked))
+  $('pause-invert')?.addEventListener('change', () => applyInvert($('pause-invert').checked))
   $('turn').addEventListener('change', () => {
     state.turn = $('turn').value
     save('fl-turn', state.turn)
@@ -547,6 +566,7 @@ async function boot() {
   audio.setMuted(state.muted)
   game.setQuality(state.quality)
   game.setSens(0.0009 + (state.sens / 100) * 0.0022)
+  game.setInvert(state.invert)
   game.setTurn(state.turn)
   bootUi()
   connect()
@@ -554,7 +574,7 @@ async function boot() {
     enterXR: () => game.enterXR(),
     state: () => game.debugState(),
     queue: (mode = 'tdm') => send({ type: 'queue', mode }),
-    create: (mode = 'tdm', map = 'harbor') => send({ type: 'create', mode, map, bots: true }),
+    create: (mode = 'tdm', map = 'harbor', bots = true) => send({ type: 'create', mode, map, bots }),
     join: (code) => send({ type: 'join', code }),
     start: () => send({ type: 'start' }),
   }

@@ -50,7 +50,7 @@ npm start
 | Scoreboard / pause / mute | Tab / Esc / M |
 | Push-to-talk | Hold V |
 
-On a phone the same inputs are on screen: a left joystick, drag-to-look on the right, and FIRE, ADS, JUMP, CROUCH, RELOAD, FRAG, USE, and MIC. Touch is detected automatically (`?touch=1` forces it). Rotate to landscape. **Full** requests fullscreen where the browser allows it. iOS Safari does not fullscreen a page; Add to Home Screen, or play inside the browser chrome. Phones default to Low quality (no shadows, lower pixel ratio) unless you pick Med or High.
+On a phone the same inputs are on screen: a left joystick (push sideways to strafe), a drag anywhere on the right half of the screen outside the buttons to look, and FIRE, ADS, JUMP, CROUCH, RELOAD, FRAG, USE, and MIC. One finger can hold the stick or FIRE while another looks. The Look slider sets sensitivity for touch and mouse. Invert look flips vertical drag. Touch is detected automatically (`?touch=1` forces it). Rotate to landscape. **Full** requests fullscreen where the browser allows it. iOS Safari does not fullscreen a page; Add to Home Screen, or play inside the browser chrome. Phones default to Low quality (no shadows, lower pixel ratio) unless you pick Med or High.
 
 ### Quest and the desktop VR emulator
 

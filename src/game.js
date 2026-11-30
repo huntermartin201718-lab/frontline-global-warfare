@@ -111,6 +111,7 @@ export async function createGame({ canvas, audio, ui }) {
   let localCd = 0
   let foot = 0
   let sens = 0.00215
+  let invertY = false
   let turnMode = 'smooth'
   let vrTurn = 0
   let snapLatch = false
@@ -150,8 +151,8 @@ export async function createGame({ canvas, audio, ui }) {
   window.addEventListener('mousemove', (event) => {
     if (document.pointerLockElement !== canvas || renderer.xr.isPresenting) return
     yaw -= event.movementX * sens
-    pitch -= event.movementY * sens
-    pitch = clamp(pitch, -1.3, 1.3)
+    const lookY = event.movementY * sens
+    pitch = clamp(pitch + (invertY ? lookY : -lookY), -1.3, 1.3)
   })
   window.addEventListener('keydown', (event) => {
     if (isTyping(event)) return
@@ -365,10 +366,10 @@ export async function createGame({ canvas, audio, ui }) {
       slide = edges.slide ? 1 : 0
       if (touch.on) {
         const mag = Math.hypot(touch.x, touch.y)
-        f = touch.y < -0.28 ? 1 : 0
-        b = touch.y > 0.28 ? 1 : 0
-        l = touch.x < -0.28 ? 1 : 0
-        r = touch.x > 0.28 ? 1 : 0
+        f = touch.y < -0.18 ? 1 : 0
+        b = touch.y > 0.18 ? 1 : 0
+        l = touch.x < -0.18 ? 1 : 0
+        r = touch.x > 0.18 ? 1 : 0
         sprint = mag > 0.82 || touch.sprint ? 1 : 0
         ads = touch.ads ? 1 : 0
         fire = touch.fire || edges.fire ? 1 : 0
@@ -1033,6 +1034,7 @@ export async function createGame({ canvas, audio, ui }) {
     enterXR,
     setQuality(next) { applyQuality(next) },
     setSens(value) { sens = value },
+    setInvert(value) { invertY = !!value },
     setTurn(mode) { turnMode = mode },
     setPaused(value) {
       paused = value
@@ -1102,25 +1104,35 @@ export async function createGame({ canvas, audio, ui }) {
     stick.addEventListener('pointerup', endStick)
     stick.addEventListener('pointercancel', endStick)
 
-    let lid = null
-    const last = { x: 0, y: 0 }
-    look.addEventListener('pointerdown', (event) => {
-      if (event.target !== look) return
-      lid = event.pointerId
-      look.setPointerCapture?.(event.pointerId)
+    const lookPointers = new Map()
+    const lookControl = (target) => !!target?.closest?.('#stick, #touch-buttons, #full, #ptt, #voice, button, a, input, select, textarea, label')
+    const beginLook = (event) => {
+      if (!touch.on || renderer.xr.isPresenting) return
+      if (event.pointerType === 'mouse' && event.button !== 0) return
+      if (lookControl(event.target)) return
+      if (event.clientX < window.innerWidth * 0.42) return
+      lookPointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
+      event.target?.setPointerCapture?.(event.pointerId)
+      event.preventDefault()
+    }
+    const moveLook = (event) => {
+      const last = lookPointers.get(event.pointerId)
+      if (!last) return
+      const scale = Math.max(0.001, sens) * 2.8
+      const dx = event.clientX - last.x
+      const dy = event.clientY - last.y
+      yaw -= dx * scale
+      pitch = clamp(pitch + (invertY ? dy : -dy) * scale, -1.3, 1.3)
       last.x = event.clientX
       last.y = event.clientY
       event.preventDefault()
-    })
-    look.addEventListener('pointermove', (event) => {
-      if (event.pointerId !== lid) return
-      yaw -= (event.clientX - last.x) * sens * 1.2
-      pitch = clamp(pitch - (event.clientY - last.y) * sens * 1.2, -1.3, 1.3)
-      last.x = event.clientX
-      last.y = event.clientY
-    })
-    look.addEventListener('pointerup', (event) => { if (event.pointerId === lid) lid = null })
-    look.addEventListener('pointercancel', (event) => { if (event.pointerId === lid) lid = null })
+    }
+    const endLook = (event) => { lookPointers.delete(event.pointerId) }
+    window.addEventListener('pointerdown', beginLook, { capture: true, passive: false })
+    window.addEventListener('pointermove', moveLook, { capture: true, passive: false })
+    window.addEventListener('pointerup', endLook, { capture: true })
+    window.addEventListener('pointercancel', endLook, { capture: true })
+    look.addEventListener('touchmove', (event) => { if (lookPointers.size) event.preventDefault() }, { passive: false })
 
     const holds = new Map()
     const press = (act, down) => {

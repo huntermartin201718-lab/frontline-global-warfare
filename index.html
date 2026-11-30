@@ -61,6 +61,7 @@
             <button type="button" data-q="high">High</button>
           </div>
           <label>Look <input id="sens" type="range" min="40" max="180" value="100" /></label>
+          <label class="check"><input id="invert" type="checkbox" /> Invert look</label>
           <label class="turn">VR turn
             <select id="turn">
               <option value="smooth">Smooth</option>
@@ -162,6 +163,8 @@
       <div class="card">
         <h2>Hold fire</h2>
         <p>The server is still running the match.</p>
+        <label>Look <input id="pause-sens" type="range" min="40" max="180" value="100" /></label>
+        <label class="check"><input id="pause-invert" type="checkbox" /> Invert look</label>
         <button type="button" id="resume">Resume</button>
         <button type="button" id="pause-vr">Enter VR</button>
         <button type="button" id="pause-leave">Leave match</button>
@@ -215,7 +218,7 @@
           <div>
             <h3>Phone and Quest</h3>
             <ul>
-              <li>Left stick moves. Drag the right side to look. Landscape is the fight layout</li>
+              <li>Left stick moves, including sideways strafe. Drag anywhere on the right half, outside the buttons, to look. One finger can hold the stick or FIRE while another looks</li>
               <li>FIRE, ADS, JUMP, CROUCH, RELOAD, FRAG, USE, and MIC sit under the right thumb</li>
               <li>Quest: left stick move, right stick turn, right trigger fires, grip aims</li>
               <li>A reload, B swap, X jump, Y grenade, left grip crouch, left trigger plants</li>
