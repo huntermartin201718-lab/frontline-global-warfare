@@ -2,7 +2,7 @@
 
 A playable military FPS in the browser. Desktop uses mouse and keyboard. Meta Quest uses an immersive WebXR session with controller aiming and shooting. One Node process runs the client and an authoritative match server.
 
-This is a vertical slice, not the full live-service game. Team Deathmatch, Free-for-All, Domination, Search & Destroy, and Hardpoint work today, with bots so a single player can start immediately. Phone, desktop, and Quest players share one match.
+This is a vertical slice, not the full live-service game. Team Deathmatch, Free-for-All, Domination, Search & Destroy, and Hardpoint stay small (8 soldiers on the original maps). Ground War uses a 7× scaled copy of every map and fills empty slots with bots up to `FRONTLINE_MAX_PLAYERS` (default 400). Phone, desktop, and Quest players share one match.
 
 The live service is [https://frontline-global-warfare.onrender.com/](https://frontline-global-warfare.onrender.com/).
 
@@ -75,7 +75,7 @@ No Quest was attached in the environment used to build this slice. VR was checke
 
 ## What’s in this slice
 
-- **Modes.** Team Deathmatch (first to 40), Free-for-All (first to 20), Domination (A/B/C, first to 200), Search & Destroy (first to 4 rounds, plant A or B, no respawns, sides switch after round 3), Hardpoint (rotating zone, 2 points a second while held alone, first to 150). Scoreboard, kill feed, 3.4s respawn outside Search & Destroy, match timer, end screen with a play-of-the-game card and the top three highlighted.
+- **Modes.** Team Deathmatch (first to 40), Free-for-All (first to 20), Domination (A/B/C, first to 200), Search & Destroy (first to 4 rounds, plant A or B, no respawns, sides switch after round 3), Hardpoint (rotating zone, 2 points a second while held alone, first to 150). Those five stay at 8 players. Ground War is the large match: same five maps scaled 7× in XZ (about 400m across), two teams, first to 300, 10 minutes, bots filling up to 400. The server keeps a spatial grid, updates distant bots every 6th tick, and sends each client only soldiers inside 90m (at most 40). Phones draw 20 nearby soldiers in full and up to 16 more as instanced blocks. `FRONTLINE_MAX_PLAYERS` overrides the Ground War cap (2–400). Scoreboard, kill feed, 3.4s respawn outside Search & Destroy, match timer, end screen with a play-of-the-game card and the top three highlighted.
 - **Maps.** Harbor District, Sunken Depot, Frostline Outpost (snow), Highline (street and two roofs), Blackwater Port (containers and a warehouse). Every map has cover, destructible crates, explosive barrels, and points for every mode. Geometry stays boxes and low-poly dressing so Quest and phones can draw it.
 - **Weapons.** MK4 Carbine, Viper-9 SMG, Longshot M, Breacher 12, Saw-60 LMG, Kestrel DMR, Pike-4 launcher, PK-45 pistol. The launcher is a server rocket with splash. Frag grenades. Six operator colors.
 - **Feel.** Sprint accelerates, crouch-while-sprinting slides, hit markers show damage (gold on a headshot), and medals call out first blood, multi-kills, UAV, and mortar. A 3-kill streak reveals enemies on the minimap for 12 seconds. A 5-kill and 7-kill streak calls mortars along your look direction. Minimap enemies are hidden past 18 meters unless that UAV is up. Teammates always show.

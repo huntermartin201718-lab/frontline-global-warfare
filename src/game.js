@@ -33,6 +33,16 @@ export async function createGame({ canvas, audio, ui }) {
   scene.add(world)
   const cast = new THREE.Group()
   scene.add(cast)
+  const lodMesh = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(0.5, 1.15, 0.32),
+    new THREE.MeshStandardMaterial({ color: 0x8d8474, roughness: 0.9 }),
+    24,
+  )
+  lodMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+  lodMesh.count = 0
+  lodMesh.frustumCulled = false
+  cast.add(lodMesh)
+  const lodDummy = new THREE.Object3D()
   const fx = createFx(scene)
 
   const hemi = new THREE.HemisphereLight(0xffffff, 0x444444, 0.7)
@@ -425,7 +435,7 @@ export async function createGame({ canvas, audio, ui }) {
       }
       phase = next.phase === 'waiting' ? 'waiting' : 'live'
     } else phase = next.phase === 'ended' ? phase : next.phase
-    if (!map || map.id !== next.map) build(cloneMap(next.map))
+    if (!map || map.id !== next.map || !!map.large !== !!next.large) build(cloneMap(next.map, { large: !!next.large }))
     for (const prop of next.props || []) {
       const solid = solids.find((s) => s.id === prop.id)
       if (solid) solid.alive = prop.hp > 0
@@ -498,6 +508,25 @@ export async function createGame({ canvas, audio, ui }) {
 
   function syncActors() {
     const list = snap?.players || []
+    const crowd = !!snap?.large || list.length > 16
+    const fullIds = new Set()
+    const lodList = []
+    if (crowd && snap?.you) {
+      const ranked = []
+      for (const p of list) {
+        if (p.id === snap.you.id) continue
+        const dx = p.x - me.x
+        const dz = p.z - me.z
+        ranked.push({ p, d: dx * dx + dz * dz })
+      }
+      ranked.sort((a, b) => a.d - b.d)
+      const far = 78 * 78
+      for (let i = 0; i < ranked.length; i++) {
+        if (ranked[i].d > far) break
+        if (fullIds.size < 20 && ranked[i].p.alive) fullIds.add(ranked[i].p.id)
+        else if (lodList.length < 16 && ranked[i].p.alive) lodList.push(ranked[i].p)
+      }
+    }
     const seen = new Set()
     for (const p of list) {
       seen.add(p.id)
@@ -515,7 +544,7 @@ export async function createGame({ canvas, audio, ui }) {
       actor.teamMat.color.set(snap?.mode === 'ffa' ? p.color : teamColor)
       const sample = p.id === snap.you.id ? null : samplePlayer(p.id, viewTick)
       const pose = sample || p
-      actor.group.visible = p.id !== snap.you.id
+      actor.group.visible = p.id !== snap.you.id && (!crowd || fullIds.has(p.id))
       actor.group.position.set(pose.x, pose.alive ? pose.y : pose.y + 0.15, pose.z)
       if (!pose.alive) actor.group.rotation.set(-Math.PI / 2, pose.yaw, 0)
       else {
@@ -558,6 +587,19 @@ export async function createGame({ canvas, audio, ui }) {
         actors.delete(id)
       }
     }
+    lodMesh.count = lodList.length
+    const lodColor = new THREE.Color()
+    for (let i = 0; i < lodList.length; i++) {
+      const p = lodList[i]
+      lodDummy.position.set(p.x, (p.y || 0) + 0.75, p.z)
+      lodDummy.rotation.set(0, p.yaw || 0, 0)
+      lodDummy.scale.set(1, 1, 1)
+      lodDummy.updateMatrix()
+      lodMesh.setMatrixAt(i, lodDummy.matrix)
+      lodMesh.setColorAt(i, lodColor.set(p.team === snap.you.team && snap.mode !== 'ffa' ? 0x9cba6a : 0xb85a48))
+    }
+    lodMesh.instanceMatrix.needsUpdate = true
+    if (lodMesh.instanceColor) lodMesh.instanceColor.needsUpdate = true
   }
 
   function samplePlayer(id, tick) {
@@ -678,7 +720,8 @@ export async function createGame({ canvas, audio, ui }) {
     flags = new Map()
     props = new Map()
     const theme = next.theme
-    scene.fog = new THREE.Fog(theme.fog, theme.fogNear, theme.fogFar)
+    const fogFar = next.large ? Math.max(theme.fogFar, 150) : theme.fogFar
+    scene.fog = new THREE.Fog(theme.fog, theme.fogNear, fogFar)
     hemi.color.set(theme.hemiSky)
     hemi.groundColor.set(theme.hemiGround)
     hemi.intensity = theme.hemiIntensity
@@ -686,7 +729,15 @@ export async function createGame({ canvas, audio, ui }) {
     sun.intensity = theme.sunIntensity
     sun.position.set(theme.sunPos[0], theme.sunPos[1], theme.sunPos[2])
     renderer.toneMappingExposure = theme.exposure
-    world.add(sky(theme.zenith, theme.horizon))
+    const span = Math.max(next.bounds.maxX - next.bounds.minX, next.bounds.maxZ - next.bounds.minZ)
+    world.add(sky(theme.zenith, theme.horizon, next.large ? Math.max(420, span) : 180))
+    if (next.large) {
+      camera.far = 900
+      camera.updateProjectionMatrix()
+    } else if (camera.far !== 240) {
+      camera.far = 240
+      camera.updateProjectionMatrix()
+    }
     const groundMat = mats[theme.ground].clone()
     if (groundMat.map) {
       groundMat.map = groundMat.map.clone()
@@ -694,7 +745,9 @@ export async function createGame({ canvas, audio, ui }) {
       groundMat.map.repeat.set(28, 28)
       groundMat.map.colorSpace = THREE.SRGBColorSpace
     }
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(220, 220), groundMat)
+    const groundSize = next.large ? Math.max(260, span + 40) : 220
+    if (groundMat.map) groundMat.map.repeat.set(groundSize / 8, groundSize / 8)
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(groundSize, groundSize), groundMat)
     ground.rotation.x = -Math.PI / 2
     ground.receiveShadow = true
     world.add(ground)
@@ -886,7 +939,7 @@ export async function createGame({ canvas, audio, ui }) {
     let pr = next === 'high' ? 1.5 : next === 'low' ? 1 : 1.2
     if (phone) pr = next === 'high' ? 1 : next === 'low' ? 0.7 : 0.85
     if (!presenting) renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, pr))
-    const shadows = next !== 'low' && !presenting && !(phone && next !== 'high')
+    const shadows = next !== 'low' && !presenting && !(phone && next !== 'high') && !map?.large
     renderer.shadowMap.enabled = shadows
     sun.castShadow = shadows
     const size = phone ? 512 : next === 'high' ? 2048 : 1024
@@ -1359,14 +1412,14 @@ function makeVrHud() {
   }
 }
 
-function sky(zenith, horizon) {
-  const geo = new THREE.SphereGeometry(180, 20, 12)
+function sky(zenith, horizon, radius = 180) {
+  const geo = new THREE.SphereGeometry(radius, 16, 10)
   const colors = []
   const pos = geo.attributes.position
   const c0 = new THREE.Color(horizon)
   const c1 = new THREE.Color(zenith)
   for (let i = 0; i < pos.count; i++) {
-    const y = pos.getY(i) / 180
+    const y = pos.getY(i) / radius
     const t = clamp(y * 0.5 + 0.5, 0, 1)
     const c = c0.clone().lerp(c1, t * t)
     colors.push(c.r, c.g, c.b)

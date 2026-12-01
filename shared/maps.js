@@ -1,3 +1,7 @@
+import { HEIGHT, firstSolid } from './physics.js'
+
+export const LARGE_SCALE = 7
+
 const THEMES = {
   harbor: {
     fog: 0x9aabba,
@@ -639,10 +643,10 @@ export function getMap(id) {
   return BUILT[id] || BUILT.harbor
 }
 
-export function cloneMap(id) {
-  const m = getMap(id)
+function copyMap(m) {
   return {
     ...m,
+    large: false,
     bounds: { ...m.bounds },
     theme: { ...m.theme },
     solids: m.solids.map((s) => ({ ...s })),
@@ -653,4 +657,75 @@ export function cloneMap(id) {
     hardpoints: (m.hardpoints || []).map((s) => ({ ...s })),
     dressing: m.dressing.map((d) => ({ ...d })),
   }
+}
+
+function scaleXZ(map, scale) {
+  const s = (v) => v * scale
+  map.bounds = {
+    minX: s(map.bounds.minX),
+    maxX: s(map.bounds.maxX),
+    minZ: s(map.bounds.minZ),
+    maxZ: s(map.bounds.maxZ),
+  }
+  for (const solid of map.solids) {
+    solid.minX = s(solid.minX)
+    solid.maxX = s(solid.maxX)
+    solid.minZ = s(solid.minZ)
+    solid.maxZ = s(solid.maxZ)
+  }
+  for (const team of map.spawns) {
+    for (const spot of team) {
+      spot.x = s(spot.x)
+      spot.z = s(spot.z)
+    }
+  }
+  for (const w of map.waypoints) {
+    w.x = s(w.x)
+    w.z = s(w.z)
+  }
+  for (const list of [map.objectives, map.sites, map.hardpoints]) {
+    for (const point of list) {
+      point.x = s(point.x)
+      point.z = s(point.z)
+      if (point.r) point.r = Math.max(point.r, point.r * 1.4)
+    }
+  }
+  for (const d of map.dressing) {
+    if (typeof d.x === 'number') d.x = s(d.x)
+    if (typeof d.z === 'number') d.z = s(d.z)
+    if (typeof d.w === 'number') d.w = s(d.w)
+    if (typeof d.d === 'number') d.d = s(d.d)
+  }
+}
+
+function spreadSpawns(map) {
+  const b = map.bounds
+  const step = 18
+  const north = []
+  const south = []
+  const mid = (b.minZ + b.maxZ) / 2
+  for (let x = b.minX + 10; x <= b.maxX - 10; x += step) {
+    for (let z = b.minZ + 10; z <= b.maxZ - 10; z += step) {
+      if (firstSolid(x, 0.05, z, HEIGHT, map.solids)) continue
+      const spot = { x, z, yaw: z < mid ? Math.PI : 0 }
+      if (z < mid - 12) north.push(spot)
+      else if (z > mid + 12) south.push(spot)
+    }
+  }
+  if (north.length >= 16) map.spawns[0] = north
+  if (south.length >= 16) map.spawns[1] = south
+  const marks = []
+  const all = map.spawns.flat()
+  for (let i = 0; i < all.length; i += 2) marks.push({ x: all[i].x, z: all[i].z, y: 0 })
+  if (marks.length >= 12) map.waypoints = marks
+}
+
+export function cloneMap(id, opts) {
+  const large = !!(opts && opts.large)
+  const map = copyMap(getMap(id))
+  if (!large) return map
+  map.large = true
+  scaleXZ(map, LARGE_SCALE)
+  spreadSpawns(map)
+  return map
 }

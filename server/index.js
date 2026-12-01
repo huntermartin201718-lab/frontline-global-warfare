@@ -271,12 +271,14 @@ export function attachGameServer(httpServer) {
         destroyMatch(match)
         continue
       }
-      for (const p of match.players) {
-        if (p.bot) continue
-        const conn = conns.get(p.connId)
-        if (!conn) continue
-        p.ping = conn.ping
-        send(conn, snapshot(match, p))
+      const sendStride = !match.large ? 1 : hs.length > 24 ? 3 : hs.length > 10 ? 2 : 1
+      if (sendStride === 1 || match.tick % sendStride === 0) {
+        for (const p of hs) {
+          const conn = conns.get(p.connId)
+          if (!conn) continue
+          p.ping = conn.ping
+          send(conn, snapshot(match, p))
+        }
       }
       match.events = []
     }

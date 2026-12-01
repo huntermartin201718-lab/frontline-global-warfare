@@ -91,6 +91,16 @@ const before = slider.x
 stepBody(slider, { yaw: -Math.PI / 2, pitch: 0, moveYaw: -Math.PI / 2 }, [], null, 1 / 30)
 assert(slider.x - before > 0.2, `slide carries speed, dx=${(slider.x - before).toFixed(2)}`)
 
+const big = cloneMap('depot', { large: true })
+assert(big.large && big.bounds.maxX - big.bounds.minX > 300, `ground war map is wide, span=${(big.bounds.maxX - big.bounds.minX).toFixed(0)}`)
+assert(big.spawns[0].length >= 40 && big.spawns[1].length >= 40, `ground war has spread spawns ${big.spawns[0].length}/${big.spawns[1].length}`)
+for (const team of big.spawns) {
+  for (const s of team) {
+    const hit = firstSolid(s.x, 0.05, s.z, HEIGHT, big.solids)
+    assert(!hit, `large depot spawn ${s.x.toFixed(0)},${s.z.toFixed(0)} blocked`)
+  }
+}
+
 if (failed) {
   console.error(`${failed} failed`)
   process.exit(1)

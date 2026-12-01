@@ -152,9 +152,16 @@ export function createVoice({ send, toast }) {
       return
     }
     const humans = (next.players || []).filter((p) => !p.bot && p.id !== next.you.id)
-    const ids = new Set(humans.map((p) => p.id))
+    const ranked = humans.map((p) => ({
+      p,
+      d: Math.hypot(p.x - next.you.x, p.z - next.you.z),
+      ally: next.mode === 'ffa' || p.team === next.you.team,
+    })).filter((row) => row.ally && row.d < 80)
+    ranked.sort((a, b) => a.d - b.d)
+    const audible = ranked.slice(0, 8).map((row) => row.p)
+    const ids = new Set(audible.map((p) => p.id))
     for (const id of peers.keys()) if (!ids.has(id)) hangup(id)
-    for (const other of humans) {
+    for (const other of audible) {
       if (!peers.has(other.id) && String(next.you.id) < String(other.id)) offer(other.id)
     }
     mix()

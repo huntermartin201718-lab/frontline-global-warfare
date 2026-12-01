@@ -7,6 +7,7 @@ import {
 } from '../shared/physics.js'
 import { GRENADE, PRIMARIES, addBloom, damageAt, decayBloom, spreadOf, weaponById } from '../shared/weapons.js'
 import { botInput, createBotMemory } from './bots.js'
+import { alongRay, botStride, capForMode, crowdEvent, rebuildGrid, VISIBLE_CAP, INTEREST } from './crowd.js'
 
 let seq = 1
 const nid = (p) => `${p}${seq++}`
@@ -21,8 +22,9 @@ function spawnLockTime() {
 }
 
 export function createMatch({ mode, mapId, code, hostId, fillBots }) {
-  const map = cloneMap(mapId)
   const cfg = MODES[mode] || MODES.tdm
+  const large = !!cfg.large
+  const map = cloneMap(mapId, { large })
   const match = {
     id: nid('m'),
     mode: cfg.id,
@@ -41,6 +43,8 @@ export function createMatch({ mode, mapId, code, hostId, fillBots }) {
     sentEnd: false,
     objectives: map.objectives.map((o) => ({ ...o, progress: 0, owner: null })),
     limit: cfg.limit,
+    large,
+    cap: capForMode(cfg.id),
     attackers: 0,
     roundNumber: 0,
     roundPhase: 'live',
@@ -125,9 +129,10 @@ export function makeFighter(opts) {
 
 export function addHuman(match, fighter) {
   if (match.phase === 'ended') return false
+  const cap = match.cap || 8
   const humanCount = humans(match).length
-  if (humanCount >= 8) return false
-  if (match.players.length >= 8) {
+  if (humanCount >= cap) return false
+  if (match.players.length >= cap) {
     const prefer = match.mode === 'ffa' ? null : smallerTeam(match)
     const bot = match.players.find((p) => p.bot && (prefer === null || p.team === prefer))
       || match.players.find((p) => p.bot)
@@ -148,11 +153,14 @@ function smallerTeam(match) {
 }
 
 export function addBots(match) {
-  let guard = 0
+  const cap = match.cap || 8
   const used = new Set(match.players.map((p) => p.name))
-  while (match.players.length < 8 && guard++ < 16) {
+  let guard = 0
+  while (match.players.length < cap && guard++ < cap + 2) {
     const team = match.mode === 'ffa' ? 0 : smallerTeam(match)
-    let name = BOT_NAMES.find((n) => !used.has(n)) || `BOT${guard}`
+    const base = BOT_NAMES[guard % BOT_NAMES.length]
+    let name = used.has(base) ? `${base}${guard % 100}`.slice(0, 14) : base
+    if (used.has(name)) name = `B${guard}`
     used.add(name)
     const primary = PRIMARIES[match.players.length % PRIMARIES.length]
     const op = OPERATORS[match.players.length % OPERATORS.length].id
@@ -281,11 +289,15 @@ export function beginMatch(match) {
 export function applySettings(match, { mode, mapId, fillBots }) {
   if (match.phase !== 'waiting') return
   if (MODES[mode]) match.mode = mode
-  if (mapId && mapId !== match.map.id) {
-    match.map = cloneMap(mapId)
+  const large = !!MODES[match.mode]?.large
+  const nextId = mapId || match.map.id
+  if (nextId !== match.map.id || large !== !!match.large) {
+    match.map = cloneMap(nextId, { large })
+    match.large = large
     match.objectives = match.map.objectives.map((o) => ({ ...o, progress: 0, owner: null }))
   }
   if (typeof fillBots === 'boolean') match.fillBots = fillBots
+  match.cap = capForMode(match.mode)
   match.limit = MODES[match.mode].limit
   let i = 0
   for (const p of match.players) {
@@ -330,7 +342,7 @@ function kill(match, victim, attacker, weapon, hs) {
     else attacker.streak = 1
     attacker.lastKillTick = match.tick
     attacker.lifeKills = (attacker.lifeKills || 0) + 1
-    if (match.mode === 'tdm') match.scores[attacker.team]++
+    if (match.mode === 'tdm' || match.mode === 'gw') match.scores[attacker.team]++
     if (attacker.streak >= 2) {
       const labels = { 2: 'DOUBLE KILL', 3: 'TRIPLE KILL', 4: 'FRENZY' }
       const text = labels[Math.min(4, attacker.streak)]
@@ -355,10 +367,11 @@ function kill(match, victim, attacker, weapon, hs) {
     if (attacker.lifeKills === 3) grantUav(match, attacker)
     if (attacker.lifeKills === 5 || attacker.lifeKills === 7) callMortar(match, attacker)
     if (match.mode === 'ffa' && attacker.kills >= match.limit) match.finishReason = 'score'
-    if (match.mode === 'tdm' && match.scores[attacker.team] >= match.limit) match.finishReason = 'score'
+    if ((match.mode === 'tdm' || match.mode === 'gw') && match.scores[attacker.team] >= match.limit) match.finishReason = 'score'
   }
   match.events.push({
     type: 'kill',
+    x: victim.x, z: victim.z,
     killer: suicide ? null : attacker.id,
     killerName: suicide ? victim.name : attacker.name,
     victim: victim.id,
@@ -446,7 +459,8 @@ function shoot(match, p, input) {
     let victim = null
     let hs = false
     let absorbed = null
-    for (const other of match.players) {
+    const candidates = alongRay(match, ox, oz, dir.x, dir.z, w.range)
+    for (const other of candidates) {
       if (!other.alive || other.id === p.id || other.spawnLock > 0) continue
       const h = bodyHeight(other.crouch)
       const t = rayCapsule(ox, oy, oz, dir.x, dir.y, dir.z, other.x, other.y, other.z, h, RADIUS)
@@ -609,7 +623,23 @@ function stepDomination(match, dt) {
 }
 
 function takeInput(p, match, dt) {
-  if (p.bot && p.alive && match.phase !== 'ended') return botInput(p, match, dt)
+  if (p.bot && p.alive && match.phase !== 'ended') {
+    const stride = botStride(match, p)
+    p._stride = stride
+    if (!p._phase) p._phase = (p.salt % 7) + 1
+    const think = stride === 1 || (match.tick + p._phase) % stride === 0
+    p._think = think
+    if (!think && p.lastInput) {
+      return {
+        ...p.lastInput,
+        jump: 0, grenade: 0, reload: 0, slide: 0, fire: 0, fireDown: 0, slot: 0, use: 0,
+      }
+    }
+    const input = botInput(p, match, dt * stride)
+    p.lastInput = input
+    return input
+  }
+  p._think = true
   if (p.queue.length > 18) p.queue.splice(0, p.queue.length - 2)
   const input = p.queue.shift()
   if (!input) {
@@ -629,6 +659,9 @@ export function updateMatch(match, dt) {
     if (match.roundLeft <= 0) startRound(match)
     return
   }
+
+  if (match.players.length > 16) rebuildGrid(match)
+  else match.grid = null
 
   for (const p of match.players) {
     const input = takeInput(p, match, dt)
@@ -652,6 +685,7 @@ export function updateMatch(match, dt) {
         p.switchLeft = 0.26
       }
     }
+    if (p.bot && p._think === false) continue
     if (input.reload) startReload(p)
     p.using = !!input.use
     p.speedMul = currentWeapon(p).weight || 1
@@ -666,11 +700,17 @@ export function updateMatch(match, dt) {
         p.reloading = false
       }
     }
-    stepBody(p, input, match.map.solids, match.map.bounds, dt)
+    const moveDt = p.bot && p._stride > 1 ? dt * p._stride : dt
+    stepBody(p, input, match.map.solids, match.map.bounds, moveDt)
     tryFire(match, p, input)
     throwGrenade(match, p, input)
   }
-  separateBodies(match.players)
+  if (!match.grid) separateBodies(match.players)
+  else {
+    for (const bucket of match.grid.values()) {
+      if (bucket.length > 1) separateBodies(bucket)
+    }
+  }
   stepGrenades(match, dt)
 
   if (match.phase === 'waiting' && !match.code) {
@@ -1060,6 +1100,52 @@ function round(n) {
   return Math.round(n * 100) / 100
 }
 
+function packOther(o, precise) {
+  const q = precise ? round : (n) => Math.round(n * 10) / 10
+  return {
+    id: o.id,
+    name: o.name,
+    bot: !!o.bot,
+    team: o.team,
+    operator: o.operator,
+    color: o.color,
+    x: q(o.x), y: q(o.y), z: q(o.z),
+    yaw: q(o.yaw), pitch: q(o.pitch),
+    crouch: !!o.crouch,
+    alive: o.alive,
+    hp: Math.max(0, Math.ceil(o.hp)),
+    weapon: o.slot === 'secondary' ? o.secondary : o.primary,
+    kills: o.kills, deaths: o.deaths, obj: Math.floor(o.obj), score: Math.round(o.score),
+    ping: o.bot ? null : o.ping,
+    talking: !!o.talking,
+    lifeKills: o.lifeKills || 0,
+  }
+}
+
+function visiblePlayers(match, viewer) {
+  if (!match.large && match.players.length <= VISIBLE_CAP) {
+    return match.players.map((o) => packOther(o, true))
+  }
+  const range2 = INTEREST * INTEREST
+  const near = []
+  for (let i = 0; i < match.players.length; i++) {
+    const o = match.players[i]
+    if (o.id === viewer.id) {
+      near.push({ o, d: 0 })
+      continue
+    }
+    const dx = o.x - viewer.x
+    const dz = o.z - viewer.z
+    const d = dx * dx + dz * dz
+    if (!match.large || d <= range2) near.push({ o, d })
+  }
+  if (near.length > VISIBLE_CAP) {
+    near.sort((a, b) => a.d - b.d)
+    near.length = VISIBLE_CAP
+  }
+  return near.map((row) => packOther(row.o, row.o.id === viewer.id))
+}
+
 export function snapshot(match, p) {
   const key = magKey(p)
   return {
@@ -1104,24 +1190,10 @@ export function snapshot(match, p) {
       slide: round(p.slide || 0),
       talking: !!p.talking,
     },
-    players: match.players.map((o) => ({
-      id: o.id,
-      name: o.name,
-      bot: !!o.bot,
-      team: o.team,
-      operator: o.operator,
-      color: o.color,
-      x: round(o.x), y: round(o.y), z: round(o.z),
-      yaw: round(o.yaw), pitch: round(o.pitch),
-      crouch: !!o.crouch,
-      alive: o.alive,
-      hp: Math.max(0, Math.ceil(o.hp)),
-      weapon: o.slot === 'secondary' ? o.secondary : o.primary,
-      kills: o.kills, deaths: o.deaths, obj: Math.floor(o.obj), score: Math.round(o.score),
-      ping: o.bot ? null : o.ping,
-      talking: !!o.talking,
-      lifeKills: o.lifeKills || 0,
-    })),
+    cap: match.cap || 8,
+    pop: match.players.length,
+    large: !!match.large,
+    players: visiblePlayers(match, p),
     grenades: match.grenades.map((g) => ({ id: g.id, x: round(g.x), y: round(g.y), z: round(g.z), fuse: round(g.fuse) })),
     objectives: match.objectives.map((o) => ({
       id: o.id, x: o.x, y: o.y || 0, z: o.z, progress: round(o.progress), owner: o.owner,
@@ -1136,7 +1208,7 @@ export function snapshot(match, p) {
     } : null,
     projectiles: (match.projectiles || []).map((r) => ({ id: r.id, x: round(r.x), y: round(r.y), z: round(r.z) })),
     props: match.map.solids.filter((s) => s.destructible).map((s) => ({ id: s.id, hp: s.alive === false ? 0 : Math.ceil(s.hp) })),
-    events: match.events,
+    events: match.large ? match.events.filter((ev) => crowdEvent(match, ev, p)).slice(-24) : match.events,
   }
 }
 

@@ -130,7 +130,8 @@ function paintMatch(snap) {
     show('hud')
     const you = snap.you
     $('timer').textContent = clock(snap.timeLeft)
-    $('mode-name').textContent = (MODES[snap.mode]?.name || snap.mode).toUpperCase()
+    const modeLabel = (MODES[snap.mode]?.name || snap.mode).toUpperCase()
+    $('mode-name').textContent = snap.large ? `${modeLabel} ${snap.pop || snap.players.length}/${snap.cap || ''}` : modeLabel
     if (snap.mode === 'ffa') {
       $('score-a').textContent = you.kills
       $('score-b').textContent = snap.limit

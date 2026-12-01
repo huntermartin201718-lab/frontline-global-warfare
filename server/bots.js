@@ -1,5 +1,6 @@
 import { weaponById } from '../shared/weapons.js'
 import { aimAt, dampAngle, eyeHeight, losClear } from '../shared/physics.js'
+import { nearby } from './crowd.js'
 
 export function createBotMemory(seed) {
   return {
@@ -26,12 +27,20 @@ export function botInput(bot, match, dt) {
   let targetDist = 1e9
   let chase = null
   let chaseDist = 1e9
-  for (const other of match.players) {
+  const pool = match.grid ? nearby(match, bot.x, bot.z, 2) : match.players
+  const seen = []
+  for (const other of pool) {
     if (!other.alive || other.id === bot.id) continue
     if (!match.hostile(bot, other)) continue
     const aim = aimAt(bot.x, bot.y + eye, bot.z, other.x, other.y + 1.05, other.z)
     if (aim.dist < chaseDist) { chase = other; chaseDist = aim.dist }
     if (aim.dist > wpn.range * 1.15) continue
+    seen.push({ other, aim })
+  }
+  if (match.grid && seen.length > 4) seen.sort((a, b) => a.aim.dist - b.aim.dist)
+  const checks = match.grid ? seen.slice(0, 4) : seen
+  for (const row of checks) {
+    const { other, aim } = row
     const clear = losClear(bot.x, bot.y + eye, bot.z, other.x, other.y + 1.05, other.z, match.map.solids)
     if (clear && aim.dist < targetDist) { target = other; targetDist = aim.dist }
   }

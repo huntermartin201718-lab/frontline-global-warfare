@@ -1,4 +1,4 @@
-import { updateMatch, createMatch, makeFighter, addHuman, beginMatch, debugTeleport } from '../server/match.js'
+import { updateMatch, createMatch, makeFighter, addHuman, beginMatch, debugTeleport, snapshot } from '../server/match.js'
 
 process.env.FRONTLINE_TEST = '1'
 
@@ -201,6 +201,20 @@ beginMatch(squad)
 for (let i = 0; i < 90; i++) updateMatch(squad, 1 / 30)
 assert(squad.players.some((p) => p.bot && p.team !== squad.attackers), 'snd bots fill both sides')
 assert(squad.bomb, 'bots keep a bomb in play')
+
+process.env.FRONTLINE_MAX_PLAYERS = '24'
+const war = createMatch({ mode: 'gw', mapId: 'harbor', fillBots: true })
+assert(war.large && war.cap === 24, `ground war cap ${war.cap} large=${war.large}`)
+assert(war.map.bounds.maxX > 100, 'ground war uses the enlarged harbor')
+const soldier = fighter('War')
+addHuman(war, soldier)
+beginMatch(war)
+assert(war.players.length === 24, `bots fill the ground war lobby, n=${war.players.length}`)
+for (let i = 0; i < 12; i++) updateMatch(war, 1 / 30)
+const snap = snapshot(war, soldier)
+assert(snap.players.length <= 40, `interest snapshot stays small, n=${snap.players.length}`)
+assert(snap.players.some((p) => p.id === soldier.id), 'snapshot includes you')
+delete process.env.FRONTLINE_MAX_PLAYERS
 
 if (failed) {
   console.error(`${failed} failed`)

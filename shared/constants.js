@@ -44,6 +44,15 @@ export const MODES = {
     time: 240,
     teams: true,
   },
+  gw: {
+    id: 'gw',
+    name: 'Ground War',
+    blurb: 'Large map. Two armies. Bots fill every empty slot.',
+    limit: 300,
+    time: 600,
+    teams: true,
+    large: true,
+  },
 }
 
 export const TEAMS = [
