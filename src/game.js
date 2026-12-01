@@ -92,6 +92,7 @@ export async function createGame({ canvas, audio, ui }) {
   }
 
   let map = null
+  let spectacle = []
   let solids = []
   let bounds = null
   let flags = new Map()
@@ -279,6 +280,8 @@ export async function createGame({ canvas, audio, ui }) {
     layoutTouch()
     updateCrosshair(weapon, adsWanted, speed)
     fx.update(dt)
+    const showTime = performance.now() * 0.001
+    for (const piece of spectacle) piece.userData.tick(showTime)
     mountVrGun(weapon.id)
   }
 
@@ -774,7 +777,12 @@ export async function createGame({ canvas, audio, ui }) {
       mesh.userData.disposeGeo = true
       world.add(mesh)
     }
-    for (const d of next.dressing || []) world.add(dress(d))
+    spectacle = []
+    for (const d of next.dressing || []) {
+      const mesh = dress(d)
+      if (mesh.userData.tick) spectacle.push(mesh)
+      world.add(mesh)
+    }
     for (const obj of next.objectives) {
       const flag = makeFlag(obj)
       flags.set(obj.id, flag)
@@ -928,6 +936,109 @@ export async function createGame({ canvas, audio, ui }) {
       arm.position.set(d.x + 2.2, 6.8, d.z)
       group.add(mast, arm)
       return group
+    }
+    if (d.type === 'mat') {
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(d.w, d.d), mats.canvas)
+      mesh.rotation.x = -Math.PI / 2
+      mesh.position.set(d.x, d.y || 0.04, d.z)
+      return mesh
+    }
+    if (d.type === 'screen') {
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(d.w, d.h), mats.screen)
+      mesh.position.set(d.x, d.y || 3, d.z)
+      return mesh
+    }
+    if (d.type === 'truss') {
+      const group = new THREE.Group()
+      const span = d.w || 16
+      const y = d.y || 7
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(span, 0.18, 0.18), mats.metal)
+      bar.position.set(d.x, y, d.z)
+      group.add(bar)
+      for (const side of [-1, 1]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.16, y, 0.16), mats.metal)
+        leg.position.set(d.x + side * (span * 0.42), y / 2, d.z)
+        group.add(leg)
+        const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.16, 0.35), mats.lamp)
+        lamp.position.set(d.x + side * (span * 0.28), y - 0.2, d.z)
+        group.add(lamp)
+      }
+      const mid = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.2, 0.45), mats.lamp)
+      mid.position.set(d.x, y - 0.25, d.z)
+      group.add(mid)
+      return group
+    }
+    if (d.type === 'pyro') {
+      const group = new THREE.Group()
+      const jet = new THREE.Mesh(new THREE.ConeGeometry(0.28, 1.5, 6), mats.flame.clone())
+      jet.position.set(d.x, 1.5, d.z)
+      group.add(jet)
+      group.userData.tick = (t) => {
+        const k = 0.65 + Math.sin(t * 9 + d.x) * 0.35
+        jet.scale.set(0.7 + k * 0.5, 0.4 + k, 0.7 + k * 0.5)
+        jet.position.y = 1.1 + k * 0.7
+        jet.material.opacity = 0.45 + k * 0.45
+      }
+      return group
+    }
+    if (d.type === 'confetti') {
+      const n = Math.min(48, d.n || 32)
+      const flake = mats.confetti.clone()
+      const mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.16, 0.1), flake, n)
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+      mesh.frustumCulled = false
+      const seeds = []
+      const dummy = new THREE.Object3D()
+      const color = new THREE.Color()
+      const palette = [0xf2d48a, 0xe23b4a, 0xf4f1e8, 0xc9843a]
+      for (let i = 0; i < n; i++) {
+        seeds.push({
+          x: d.x + (Math.random() - 0.5) * 16,
+          z: d.z + (Math.random() - 0.5) * 14,
+          y: (d.y || 5) + Math.random() * 3,
+          p: Math.random() * Math.PI * 2,
+          s: 0.6 + Math.random(),
+        })
+        mesh.setColorAt(i, color.setHex(palette[i % palette.length]))
+      }
+      mesh.userData.tick = (t) => {
+        for (let i = 0; i < n; i++) {
+          const s = seeds[i]
+          dummy.position.set(s.x + Math.sin(t * 0.7 + s.p) * 0.4, s.y + ((t * s.s + s.p) % 4) - 2, s.z)
+          dummy.rotation.set(t + s.p, t * 0.4, 0)
+          dummy.scale.setScalar(s.s)
+          dummy.updateMatrix()
+          mesh.setMatrixAt(i, dummy.matrix)
+        }
+        mesh.instanceMatrix.needsUpdate = true
+      }
+      return mesh
+    }
+    if (d.type === 'crowd') {
+      const cols = d.cols || 8
+      const rows = d.rows || 2
+      const n = cols * rows
+      const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.34, 0.62, 0.28), mats.seat, n)
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+      mesh.frustumCulled = false
+      const dummy = new THREE.Object3D()
+      const color = new THREE.Color()
+      const palette = [0x6d2430, 0xc9843a, 0x241820, 0x8a3a48, 0xd7c39a, 0x3a2a34]
+      let i = 0
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          dummy.position.set(d.x + c * (d.sx || 2), (d.y || 0) + 0.45, d.z + r * (d.sz || 1.4))
+          dummy.rotation.set(0, 0, 0)
+          dummy.scale.set(1, 0.85 + ((c * 3 + r) % 5) * 0.05, 1)
+          dummy.updateMatrix()
+          mesh.setMatrixAt(i, dummy.matrix)
+          mesh.setColorAt(i, color.setHex(palette[(c + r * 2) % palette.length]))
+          i++
+        }
+      }
+      mesh.instanceMatrix.needsUpdate = true
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
+      return mesh
     }
     return new THREE.Group()
   }
@@ -1477,6 +1588,13 @@ function createMaterials() {
   mats.leaf = new THREE.MeshStandardMaterial({ color: 0x6e8a3a, roughness: 0.9 })
   mats.lamp = new THREE.MeshStandardMaterial({ color: 0xffe1a8, emissive: 0xffc56a, emissiveIntensity: 0.8, roughness: 0.4 })
   mats.paint = new THREE.MeshBasicMaterial({ color: 0xf2f0ea })
+  mats.canvas = common(texCanvas(), { color: 0xffffff, roughness: 0.9 })
+  mats.deck = common(texDeck(), { color: 0xffffff, roughness: 0.84, metalness: 0.08 })
+  mats.rope = new THREE.MeshStandardMaterial({ color: 0xe8d7a8, roughness: 0.55, metalness: 0.15 })
+  mats.seat = new THREE.MeshStandardMaterial({ color: 0x4a2030, roughness: 0.9 })
+  mats.screen = new THREE.MeshBasicMaterial({ map: texScreen(), side: THREE.DoubleSide, toneMapped: false })
+  mats.flame = new THREE.MeshBasicMaterial({ color: 0xff7a32, transparent: true, opacity: 0.9, depthWrite: false })
+  mats.confetti = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide })
   for (const mat of Object.values(mats)) {
     if (mat.map) {
       mat.map.wrapS = mat.map.wrapT = THREE.RepeatWrapping
@@ -1638,6 +1756,42 @@ function texRust() {
     for (let i = 0; i < 400; i++) {
       g.fillStyle = `rgba(60,24,12,${Math.random() * 0.35})`
       g.fillRect(Math.random() * 256, Math.random() * 256, 8, 5)
+    }
+  })
+}
+function texCanvas() {
+  return canvasTex((g) => {
+    g.fillStyle = '#f3efe4'
+    g.fillRect(0, 0, 256, 256)
+    g.strokeStyle = '#c45a58'
+    g.lineWidth = 10
+    g.strokeRect(18, 18, 220, 220)
+    g.strokeStyle = 'rgba(180,60,70,0.35)'
+    g.beginPath()
+    g.moveTo(40, 40)
+    g.lineTo(216, 216)
+    g.moveTo(216, 40)
+    g.lineTo(40, 216)
+    g.stroke()
+  })
+}
+function texDeck() {
+  return canvasTex((g) => {
+    g.fillStyle = '#1a171c'
+    g.fillRect(0, 0, 256, 256)
+    g.strokeStyle = 'rgba(232, 196, 120, 0.18)'
+    for (let i = 0; i < 256; i += 32) g.strokeRect(i, 0, 32, 256)
+  })
+}
+function texScreen() {
+  return canvasTex((g) => {
+    g.fillStyle = '#1a0a12'
+    g.fillRect(0, 0, 256, 256)
+    const cols = ['#e23b4a', '#f2d48a', '#6d2430', '#f4f1e8']
+    for (let i = 0; i < 4; i++) {
+      g.fillStyle = cols[i]
+      g.fillRect(16 + i * 58, 28, 48, 90)
+      g.fillRect(16 + ((i + 1) % 4) * 58, 138, 48, 80)
     }
   })
 }

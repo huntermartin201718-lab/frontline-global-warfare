@@ -83,6 +83,22 @@ const THEMES = {
     groundColor: 0x455048,
     exposure: 1.02,
   },
+  titan: {
+    fog: 0x2a1420,
+    fogNear: 24,
+    fogFar: 96,
+    zenith: 0x241018,
+    horizon: 0x8a3a55,
+    sun: 0xffd0c0,
+    sunPos: [6, 48, -10],
+    sunIntensity: 2.4,
+    hemiSky: 0xffc2d0,
+    hemiGround: 0x2a1820,
+    hemiIntensity: 0.9,
+    ground: 'deck',
+    groundColor: 0x221c24,
+    exposure: 1.22,
+  },
 }
 
 function Builder(id, name, subtitle, bounds, theme) {
@@ -629,15 +645,131 @@ function finish(b) {
   }
 }
 
+function titan() {
+  const b = new Builder(
+    'titan',
+    'Titan Clash Arena',
+    'A night mega-stadium. The ring is the hill. Tunnels and a catwalk flank it.',
+    { minX: -40.4, maxX: 40.4, minZ: -44.4, maxZ: 48.4 },
+    THEMES.titan,
+  )
+  const deck = 1.02
+  const ropeH = [1.42, 1.82, 2.22]
+  const rail = (x0, z0, x1, z1) => {
+    for (const h of ropeH) b.box(x0, h, z0, x1, h + 0.14, z1, 'rope')
+  }
+
+  // Raised ring, runway, and entrance stage. One connected deck.
+  b.box(-8, 0, -8, 8, deck, 9.2, 'canvas')
+  b.box(-2.5, 0, 8.6, 2.5, deck, 23, 'canvas')
+  b.box(-13, 0, 22.2, 13, deck, 38, 'deck')
+  b.box(-11.2, deck, 36.2, 11.2, 6.4, 37.1, 'screen')
+
+  rail(-7.4, -8.25, 7.4, -7.95)
+  rail(7.75, -7.4, 8.1, 8.4)
+  rail(-8.1, -7.4, -7.75, 8.4)
+  rail(-7.4, 8.55, -2.7, 8.9)
+  rail(2.7, 8.55, 7.4, 8.9)
+  b.box(-8.35, deck, -8.35, -7.55, 2.9, -7.55, 'metal')
+  b.box(7.55, deck, -8.35, 8.35, 2.9, -7.55, 'metal')
+  b.box(-8.35, deck, 7.7, -7.55, 2.9, 8.5, 'metal')
+  b.box(7.55, deck, 7.7, 8.35, 2.9, 8.5, 'metal')
+
+  // Off the deck onto the floor, and up to the west catwalk.
+  b.stairs(10.2, 0, '-x', 3, 3.2)
+  b.stairs(-10.2, -2, '+x', 3, 3.2)
+  b.stairs(0, 40.2, '-z', 3, 5)
+  b.stairs(-18.4, 20.2, '-z', 8, 2.8)
+  b.box(-20.2, 2.55, -10, -16.6, 2.78, 18.5, 'metal')
+
+  // North bowl and side stands. A concourse runs behind each inner wall.
+  b.box(-28, 0, -43.5, 28, 1.35, -35.2, 'seat')
+  b.box(-32, 1.35, -46, 32, 3.1, -39.4, 'seat')
+  b.box(-39.2, 0, -30, -33.2, 3.4, 34, 'seat')
+  b.box(33.2, 0, -30, 39.2, 3.4, 34, 'seat')
+  const concourse = (x) => {
+    const t = 0.28
+    b.box(x - t, 0, -28, x + t, 3.3, -7.6, 'concrete')
+    b.box(x - t, 0, -4.4, x + t, 3.3, 12.4, 'concrete')
+    b.box(x - t, 0, 15.6, x + t, 3.3, 30, 'concrete')
+  }
+  concourse(-26.2)
+  concourse(26.2)
+
+  // Commentary desk, floor barricades, and the pyro cans.
+  b.box(-18.5, 0, 2.2, -12.4, 1.05, 7.4, 'wood')
+  b.box(-18.2, 1.05, 3.2, -17.2, 1.7, 4.2, 'wood')
+  b.barrier(14, -6, false, 2.4)
+  b.barrier(-14, -14, true, 2.6)
+  b.barrier(16, 14, true, 2.4)
+  b.bags(0, -16, true, 2.8)
+  b.box(-11.2, 0, 19.2, -9.4, 0.7, 21.2, 'metal')
+  b.box(9.4, 0, 19.2, 11.2, 0.7, 21.2, 'metal')
+
+  b.crate(-20, -18)
+  b.crate(18, -16, 0.7)
+  b.crate(-22, 18)
+  b.crate(20, 22, 0.72)
+  b.crate(0, 44, 0.7)
+  b.barrel(-30, -8)
+  b.barrel(-29, 16)
+  b.barrel(30, -10)
+  b.barrel(29, 18)
+  b.barrel(14, 42)
+
+  const north = [[-16, -30], [-6, -31], [6, -30.5], [16, -29.5]]
+  const south = [[-18, 43], [-8, 44], [10, 43.5], [20, 42.5]]
+  for (const [x, z] of north) b.spawns[0].push({ x, z, yaw: Math.PI })
+  for (const [x, z] of south) b.spawns[1].push({ x, z, yaw: 0 })
+
+  b.objectives.push({ id: 'A', x: 0, y: deck, z: 0 })
+  b.objectives.push({ id: 'B', x: 0, y: deck, z: 29 })
+  b.objectives.push({ id: 'C', x: 20, y: 0, z: -6 })
+  b.point(b.sites, 'A', 0, 0, deck, 3.3)
+  b.point(b.sites, 'B', 0, 29, deck, 3.4)
+  b.point(b.hardpoints, 'H1', 0, 0, deck, 5.2)
+  b.point(b.hardpoints, 'H2', 0, 29, deck, 5)
+  b.point(b.hardpoints, 'H3', -18, -8, 0, 5)
+  b.point(b.hardpoints, 'H4', -30, 8, 0, 4.8)
+
+  const wps = [
+    [-16, -30], [0, -30], [16, -30],
+    [0, -12, deck], [0, 0, deck], [0, 12, deck], [0, 20, deck], [0, 29, deck],
+    [-30, -16], [-30, 0], [-30, 16],
+    [30, -16], [30, 0], [30, 16],
+    [-18, 4, 2.78], [-18, -6, 2.78],
+    [-18, -20], [18, -20], [-20, 24], [20, 24],
+    [-12, 43], [0, 43], [14, 43],
+  ]
+  for (const row of wps) b.waypoints.push({ x: row[0], z: row[1], y: row[2] || 0 })
+
+  b.dressing.push(
+    { type: 'mat', x: 0, z: 0.4, y: deck + 0.02, w: 12.5, d: 12.5 },
+    { type: 'screen', x: -5.2, z: 36.05, y: 4.1, w: 8.2, h: 3.6 },
+    { type: 'screen', x: 5.2, z: 36.05, y: 4.1, w: 8.2, h: 3.6 },
+    { type: 'truss', x: 0, z: -1, y: 7.2, w: 20 },
+    { type: 'pyro', x: -10.2, z: 20.2 },
+    { type: 'pyro', x: 10.2, z: 20.2 },
+    { type: 'pyro', x: -6, z: 37.4 },
+    { type: 'pyro', x: 6, z: 37.4 },
+    { type: 'confetti', x: 0, z: 2, y: 6.2, n: 36 },
+    { type: 'crowd', x: -22, z: -39.2, cols: 16, rows: 2, sx: 2.5, sz: 1.5, y: 1.45 },
+    { type: 'crowd', x: -36.2, z: -18, cols: 2, rows: 14, sx: 1.4, sz: 2.3, y: 0.2 },
+    { type: 'crowd', x: 34.6, z: -18, cols: 2, rows: 14, sx: 1.4, sz: 2.3, y: 0.2 },
+  )
+  return finish(b)
+}
+
 const BUILT = {
   harbor: harbor(),
   depot: depot(),
   frost: frost(),
   highline: highline(),
   pier: pier(),
+  titan: titan(),
 }
 
-export const MAP_IDS = ['harbor', 'depot', 'frost', 'highline', 'pier']
+export const MAP_IDS = ['harbor', 'depot', 'frost', 'highline', 'pier', 'titan']
 
 export function getMap(id) {
   return BUILT[id] || BUILT.harbor
